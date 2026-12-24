@@ -38,9 +38,9 @@ class BridgeSignedRequestTest {
         .encodeToString(ByteArray(32) { (it + 5).toByte() })
     private var sequence = 0
 
-    private fun requestId(): String = String.format("%032x", ++sequence)
+    private fun newRequestId(): String = String.format("%032x", ++sequence)
 
-    private fun clientNonce(): ByteArray = ByteArray(MonicaBridgeContract.NONCE_BYTES) { (sequence + it).toByte() }
+    private fun newClientNonce(): ByteArray = ByteArray(MonicaBridgeContract.NONCE_BYTES) { (sequence + it).toByte() }
 
     private fun signedRequest(
         method: String,
@@ -49,8 +49,8 @@ class BridgeSignedRequestTest {
         scopeMask: Int,
         issuedAt: Long = now,
         keys: BridgeTestKeyPair = clientKeys,
-        requestId: String = requestId(),
-        nonce: ByteArray = clientNonce(),
+        requestId: String = newRequestId(),
+        nonce: ByteArray = newClientNonce(),
     ): SignedRequest {
         val request = SignedRequest().apply {
             this.sessionId = sessionId
@@ -125,8 +125,8 @@ class BridgeSignedRequestTest {
         val badScope = SignedRequest().apply {
             this.sessionId = sessionId
             this.scopeMask = MonicaBridgeContract.SCOPE_REVEAL_SECRET
-            this.requestId = requestId()
-            this.clientNonce = clientNonce()
+            this.requestId = newRequestId()
+            this.clientNonce = newClientNonce()
             this.issuedAt = now
             this.method = MonicaBridgeContract.METHOD_SEARCH
             this.signature = ByteArray(0)
