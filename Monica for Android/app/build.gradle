@@ -255,7 +255,9 @@ android {
         // (libs/monica-bridge-api @ 8caa6f4). Compiled in the app build without copying or
         // modifying the contract repository; the submodule stays the single source of truth.
         main {
-            java.srcDirs += new File(rootDir.parentFile, 'libs/monica-bridge-api/src/main/java')
+            // API 仓库的 Kotlin 契约源码必须显式加入 kotlin 源集（AGP/Kotlin 不自动继承 java 源集）。
+            // 使用 DSL 的 srcDir(...) 方法（AndroidSourceDirectorySet 无 getSrcDirs 属性，不能用 +=）。
+            kotlin.srcDir(new File(rootDir.parentFile, 'libs/monica-bridge-api/src/main/java'))
             aidl.srcDirs += new File(rootDir.parentFile, 'libs/monica-bridge-api/src/main/aidl')
         }
         test {
