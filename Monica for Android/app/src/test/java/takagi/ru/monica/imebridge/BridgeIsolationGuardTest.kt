@@ -18,11 +18,12 @@ class BridgeIsolationGuardTest {
     }
 
     private fun appDir(): File {
-        var dir: File? = moduleDir()
-        while (dir != null && !File(dir, "src/main/AndroidManifest.xml").isFile) {
+        var dir: File? = moduleDir().absoluteFile
+        while (dir != null) {
+            if (File(dir, "src/main/AndroidManifest.xml").isFile) return dir
             dir = dir.parentFile
         }
-        return dir ?: error("app module directory not found from ${moduleDir().absolutePath}")
+        error("app module directory not found from ${moduleDir().absolutePath}")
     }
 
     private fun stripComments(source: String): String =
