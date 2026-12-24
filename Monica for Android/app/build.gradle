@@ -7,6 +7,30 @@ plugins {
     id 'kotlin-parcelize'
 }
 
+// 密码桥专用发布变体签名：密钥材料只保存在仓库外，优先读取环境变量，其次仓库外 props。
+// 环境变量：MONICA_IMEBRIDGE_KEYSTORE / _KEYSTORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD；
+// 属性文件字段：storeFile / storePassword / keyAlias / keyPassword。
+def imeBridgeSigningFile = new File(
+        project.findProperty('monicaImeBridgeSigningProperties')?.toString()
+                ?: System.getenv('MONICA_IMEBRIDGE_SIGNING_PROPERTIES')
+                ?: "${System.getProperty('user.home')}/.monica-imebridge-signing.properties"
+)
+def imeBridgeSigningProps = new Properties()
+if (imeBridgeSigningFile.isFile()) {
+    imeBridgeSigningFile.withInputStream { imeBridgeSigningProps.load(it) }
+}
+def imeBridgeSigningValue = { String envName, String propName ->
+    def env = System.getenv(envName)?.trim()
+    if (env) return env
+    return imeBridgeSigningProps.getProperty(propName)?.trim()
+}
+def imeBridgeKeystorePath = imeBridgeSigningValue('MONICA_IMEBRIDGE_KEYSTORE', 'storeFile')
+def imeBridgeStorePassword = imeBridgeSigningValue('MONICA_IMEBRIDGE_KEYSTORE_PASSWORD', 'storePassword')
+def imeBridgeKeyAlias = imeBridgeSigningValue('MONICA_IMEBRIDGE_KEY_ALIAS', 'keyAlias')
+def imeBridgeKeyPassword = imeBridgeSigningValue('MONICA_IMEBRIDGE_KEY_PASSWORD', 'keyPassword')
+def imeBridgeSigningReady = imeBridgeKeystorePath && imeBridgeStorePassword && imeBridgeKeyAlias &&
+        imeBridgeKeyPassword && new File(imeBridgeKeystorePath).isFile()
+
 android {
     namespace 'takagi.ru.monica'
     compileSdk 37
@@ -139,6 +163,16 @@ android {
         }
     }
 
+    signingConfigs {
+        if (imeBridgeSigningReady) {
+            imeBridgeRelease {
+                storeFile file(imeBridgeKeystorePath)
+                storePassword imeBridgeStorePassword
+                keyAlias imeBridgeKeyAlias
+                keyPassword imeBridgeKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
@@ -148,6 +182,17 @@ android {
         debug {
             minifyEnabled false
             shrinkResources false
+        }
+        // 密码桥专用发布变体：与 release 同等压缩/混淆，但使用仓库外专用签名；applicationId 保持
+        // 官方 takagi.ru.monica，便于同包名迁移（官方数据导出/导入见迁移文档）。
+        imeBridge {
+            initWith release
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (imeBridgeSigningReady) {
+                signingConfig signingConfigs.imeBridgeRelease
+            }
         }
     }
     compileOptions {
@@ -206,6 +251,13 @@ android {
     }
 
     sourceSets {
+        // MIT-licensed bridge AIDL contract: fixed-source dependency pinned by git submodule
+        // (libs/monica-bridge-api @ 8caa6f4). Compiled in the app build without copying or
+        // modifying the contract repository; the submodule stays the single source of truth.
+        main {
+            java.srcDirs += new File(rootDir.parentFile, 'libs/monica-bridge-api/src/main/java')
+            aidl.srcDirs += new File(rootDir.parentFile, 'libs/monica-bridge-api/src/main/aidl')
+        }
         test {
             java {
                 // Legacy autofill tests target removed APIs and currently block unit-test compilation.
@@ -458,5 +510,14 @@ baselineProfile {
 androidComponents.finalizeDsl { dsl ->
     dsl.buildTypes.matching { it.name.startsWith('nonMinified') || it.name.startsWith('benchmark') }.configureEach {
         applicationIdSuffix = '.benchmark'
+    }
+}
+
+// imeBridge 发布构建必须使用专用签名；缺失配置时仅阻止该变体打包，不影响 debug/release。
+tasks.configureEach { task ->
+    if ((task.name == 'assembleImeBridge' || task.name == 'bundleImeBridge' || task.name.startsWith('packageImeBridge')) && !imeBridgeSigningReady) {
+        task.doFirst {
+            throw new GradleException('imeBridge 发布构建缺少专用签名：请设置 MONICA_IMEBRIDGE_KEYSTORE / _KEYSTORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD，或提供仓库外 monicaImeBridgeSigningProperties 文件。')
+        }
     }
 }

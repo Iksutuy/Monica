@@ -46,6 +46,11 @@ class MonicaApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 独立 :bridge 进程只承载受限密码桥服务与授权页；禁止自动备份/同步/WorkManager/
+        // 通知/网络维护与 favicon 等后台任务（Task 0.4 审计 C-5）。主应用与 :ime 行为不变。
+        if (takagi.ru.monica.imebridge.BridgeMaintenanceGuard.isBridgeProcess(this)) {
+            return
+        }
         takagi.ru.monica.security.RuntimeDiagnostics.install()
 
         // Temporary backup plaintext must be cleaned even when secure startup cannot open the vault.

@@ -85,6 +85,10 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- 密码桥设置页列出已安装输入法（不申请全量包可见性权限） -->
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
     </queries>
 
     <application
@@ -511,6 +515,38 @@
             android:taskAffinity=":ime_unlock"
             android:launchMode="singleTask"
             android:process=":ime" />
+
+        <!--
+            受限密码桥（v1，仅本地库）：独立 :bridge 进程，不共享 :ime 进程缓存/会话。
+            服务不声明自定义权限；每次调用做调用方 UID/包名/签名白名单校验。
+        -->
+        <service
+            android:name=".imebridge.MonicaImeBridgeService"
+            android:exported="true"
+            android:process=":bridge">
+            <intent-filter>
+                <action android:name="dev.monicabridge.api.action.BIND" />
+            </intent-filter>
+        </service>
+
+        <!--
+            授权页：独立认证（API30+ 强生物/设备凭据；API26-29 强生物或主密码），
+            无 showWhenLocked；不渲染无效 token；excludeFromRecents + 运行时 FLAG_SECURE。
+        -->
+        <activity
+            android:name=".imebridge.MonicaBridgeAuthActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="standard"
+            android:process=":bridge"
+            android:theme="@style/Theme.MonicaBridgeAuth" />
+
+        <!-- 密码桥设置页（主进程），从设置项进入。 -->
+        <activity
+            android:name=".imebridge.MonicaImeBridgeSettingsActivity"
+            android:exported="false"
+            android:label="@string/ime_bridge_settings_title"
+            android:theme="@style/Theme.Monica" />
         
         <!-- Autofill Save Activity (旧版全屏) -->
         <activity

@@ -74,6 +74,34 @@ interface PasswordEntryDao {
     """)
     suspend fun getImePasswordRowById(id: Long): ImePasswordRow?
 
+    /**
+     * bridge 本地库元数据投影：只查询本地来源、未删除/未归档的密码条目，且不选择
+     * password/authenticatorKey/备注/自定义字段。用于独立 `BridgePasswordIndex` 构建。
+     */
+    @Query("""
+        SELECT id, title, username, website, appName, appPackageName
+        FROM password_entries
+        WHERE keepassDatabaseId IS NULL AND bitwarden_vault_id IS NULL AND mdbx_database_id IS NULL
+          AND isDeleted = 0 AND isArchived = 0
+          AND LOWER(loginType) NOT IN ('gpg_key', 'api_key')
+        ORDER BY id
+    """)
+    suspend fun getBridgeLocalMetadataRows(): List<takagi.ru.monica.imebridge.BridgeLocalMetadataRow>
+
+    /**
+     * bridge 本地库单条密码投影：限定本地来源、未删除/未归档与非 gpg_key/api_key；
+     * 每次按 id 现查，供 `BridgeCredentialRepository.getSecret` 单条解密。
+     */
+    @Query("""
+        SELECT id, password
+        FROM password_entries
+        WHERE id = :id
+          AND keepassDatabaseId IS NULL AND bitwarden_vault_id IS NULL AND mdbx_database_id IS NULL
+          AND isDeleted = 0 AND isArchived = 0
+          AND LOWER(loginType) NOT IN ('gpg_key', 'api_key')
+    """)
+    suspend fun getBridgeLocalSecretRowById(id: Long): takagi.ru.monica.imebridge.BridgeLocalSecretRow?
+
     @Query("""
         SELECT bitwarden_vault_id AS bitwardenVaultId, keepass_database_id AS keepassDatabaseId,
                mdbx_database_id AS mdbxDatabaseId, COUNT(*) AS count

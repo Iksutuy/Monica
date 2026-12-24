@@ -1,0 +1,3 @@
+[submodule "libs/monica-bridge-api"]
+	path = libs/monica-bridge-api
+	url = https://github.com/Iksutuy/monica-bridge-api.git

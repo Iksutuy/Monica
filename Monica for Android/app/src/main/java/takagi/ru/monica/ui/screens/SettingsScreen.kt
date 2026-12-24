@@ -61,6 +61,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import android.app.Activity
 import android.content.Intent
+import takagi.ru.monica.imebridge.ImeBridgeSettingsEntry
+import takagi.ru.monica.imebridge.MonicaImeBridgeSettingsActivity
 import android.net.Uri
 import android.widget.Toast
 import androidx.fragment.app.FragmentActivity
@@ -319,7 +321,7 @@ fun SettingsScreen(
     val showUpdateCheckItem = true
     val showPreviewFeaturesItem = true
     val showDeveloperSettingsItem = true
-    val securityItemCount = 3
+    val securityItemCount = 4
     val dataManagementItemCount = 4
     val appearanceItemCount = 7
     val aboutItemCount = 4
@@ -519,6 +521,22 @@ fun SettingsScreen(
                             )
                         )
                     }
+
+                    ImeBridgeSettingsEntry(
+                        onClick = {
+                            context.startActivity(
+                                Intent(context, MonicaImeBridgeSettingsActivity::class.java)
+                            )
+                        },
+                        shape = settingsSectionItemShape(
+                            visibleSettingsIndex(
+                                showMasterPasswordLockingItem,
+                                showScreenshotProtectionItem,
+                                showPermissionManagementItem
+                            ),
+                            securityItemCount
+                        )
+                    )
                 }
             }
             
