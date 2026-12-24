@@ -10,8 +10,10 @@ class BridgeIsolationGuardTest {
     private fun moduleDir(): File {
         val candidates = listOf(
             File("src/main/java/takagi/ru/monica/imebridge"),
+            File("app/src/main/java/takagi/ru/monica/imebridge"),
             File("Monica for Android/app/src/main/java/takagi/ru/monica/imebridge"),
             File("../src/main/java/takagi/ru/monica/imebridge"),
+            File("../app/src/main/java/takagi/ru/monica/imebridge"),
         )
         return candidates.firstOrNull { it.isDirectory }
             ?: error("bridge source dir not found from ${File(".").absolutePath}")
