@@ -86,7 +86,7 @@ internal object BridgeSignerSetPolicy {
         if (signerDers.isEmpty()) return BridgeSignerResolution.Missing
         if (signerDers.size != 1) return BridgeSignerResolution.Multiple
         val der = signerDers[0]
-        if (der.isNullOrEmpty()) return BridgeSignerResolution.Missing
+        if (der == null || der.isEmpty()) return BridgeSignerResolution.Missing
         return BridgeSignerResolution.Exact(BridgeCryptoUtils.sha256(der))
     }
 }

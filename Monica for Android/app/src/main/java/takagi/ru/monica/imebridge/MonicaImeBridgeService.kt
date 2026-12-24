@@ -393,7 +393,7 @@ class MonicaImeBridgeService : Service() {
                     payload,
                     caller,
                 )
-                if (envelope.serverSignature.isNullOrEmpty()) {
+                if (!hasServerSignature(envelope)) {
                     runtime.sessionStore.revokeAll()
                     return authError(runtime, MonicaBridgeContract.STATUS_DENIED, request, caller)
                 }
@@ -490,7 +490,7 @@ class MonicaImeBridgeService : Service() {
                             payload,
                             caller,
                         )
-                        if (envelope.serverSignature.isNullOrEmpty()) {
+                        if (!hasServerSignature(envelope)) {
                             runtime.sessionStore.revokeAll()
                             return sessionError(runtime, MonicaBridgeContract.STATUS_DENIED, request, authToken, caller)
                         }
@@ -587,7 +587,7 @@ class MonicaImeBridgeService : Service() {
                     payload,
                     caller,
                 )
-                if (envelope.serverSignature.isNullOrEmpty()) {
+                if (!hasServerSignature(envelope)) {
                     runtime.revokeSessions()
                     return searchError(runtime, MonicaBridgeContract.STATUS_DENIED, request, sessionToken, query, limit, caller)
                 }
@@ -671,7 +671,7 @@ class MonicaImeBridgeService : Service() {
                             payload,
                             caller,
                         )
-                        if (envelope.serverSignature.isNullOrEmpty()) {
+                        if (!hasServerSignature(envelope)) {
                             runtime.revokeSessions()
                             return secretError(runtime, MonicaBridgeContract.STATUS_DENIED, request, sessionToken, entryId, caller)
                         }
@@ -757,7 +757,7 @@ class MonicaImeBridgeService : Service() {
                     payload,
                     caller,
                 )
-                if (envelope.serverSignature.isNullOrEmpty()) {
+                if (!hasServerSignature(envelope)) {
                     runtime.revokeSessions()
                     return closeError(runtime, MonicaBridgeContract.STATUS_DENIED, request, sessionToken, caller)
                 }
@@ -769,4 +769,11 @@ class MonicaImeBridgeService : Service() {
             }
         }
     }
+
+    /** 服务端响应签名必须存在且非空；缺失视为签名失败并 fail-closed。 */
+    private fun hasServerSignature(envelope: SignedEnvelope): Boolean {
+        val signature = envelope.serverSignature
+        return signature != null && signature.isNotEmpty()
+    }
+
 }
