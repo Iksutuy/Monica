@@ -523,6 +523,7 @@ fun SettingsScreen(
                     }
 
                     ImeBridgeSettingsEntry(
+                        setting = Setting.IME_BRIDGE,
                         onClick = {
                             context.startActivity(
                                 Intent(context, MonicaImeBridgeSettingsActivity::class.java)

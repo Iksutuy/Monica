@@ -5,6 +5,7 @@ on:
     branches: [ feat/ime-bridge ]
     paths:
       - 'Monica for Android/**'
+      - 'libs/**'
       - '.github/workflows/imebridge-ci.yml'
   workflow_dispatch:
 
@@ -45,5 +46,99 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: imebridge-unit-test-reports
+          path: "Monica for Android/app/build/test-results/testDebugUnitTest/**"
+          if-no-files-found: ignore
+
+  ime-bridge-build-lint:
+    name: Build debug, compile imeBridge, lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: "Monica for Android"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Set up Rust Android toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Build Rust JNI for debug ABIs
+        shell: bash
+        run: |
+          (
+            cd rust-jni
+            cargo ndk \
+              -t arm64-v8a \
+              -t armeabi-v7a \
+              -o ../app/src/main/jniLibs \
+              build
+          )
+          test -f app/src/main/jniLibs/arm64-v8a/libmonica_rust_jni.so
+          test -f app/src/main/jniLibs/armeabi-v7a/libmonica_rust_jni.so
+      - name: Make Gradle executable
+        run: chmod +x gradlew
+      - name: Assemble debug and compile imeBridge variant
+        run: |
+          ./gradlew --console=plain --no-daemon \
+            :app:assembleDebug \
+            :app:compileImeBridgeKotlin
+      - name: Run lint
+        run: ./gradlew --console=plain --no-daemon :app:lintDebug
+      - name: Upload build reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: imebridge-build-lint-reports
+          path: |
+            Monica for Android/app/build/reports/lint-results-debug.*
+            Monica for Android/app/build/outputs/apk/debug/**
+          if-no-files-found: ignore
+
+  ime-regression:
+    name: IME regression unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: "Monica for Android"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Make Gradle executable
+        run: chmod +x gradlew
+      - name: Run IME unit regression suite
+        run: |
+          ./gradlew --console=plain --no-daemon \
+            :app:testDebugUnitTest \
+            --tests 'takagi.ru.monica.ime.*'
+      - name: Upload IME test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ime-regression-test-reports
           path: "Monica for Android/app/build/test-results/testDebugUnitTest/**"
           if-no-files-found: ignore

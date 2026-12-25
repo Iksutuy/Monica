@@ -1,0 +1,81 @@
+# IME 密码桥（Monica fork `feat/ime-bridge`）
+
+本目录记录 Monica Android fork 的独立 IME 密码桥实现、构建签名、数据迁移、许可证与未验证范围。
+
+## 状态与边界
+
+- 基线：`V1.0.335-26121712-02`（`284bb68`），分支 `feat/ime-bridge`。
+- 协议契约：`libs/monica-bridge-api` git submodule 固定在 `8caa6f4382d389f0bd783581818b72c404085087`（MIT）。未复制或修改协议仓库；AIDL 与 `BridgeCanonicalizer` 以固定源码依赖编译。
+- v1 仅支持 Monica 本地密码库（Room 本地投影）；KeePass/MDBX/Bitwarden 等外部来源延期，不返回假数据。
+- 进程隔离：`MonicaImeBridgeService`、`MonicaBridgeAuthActivity` 运行在独立 `android:process=":bridge"`；拥有独立 `BridgeVaultSession`、`BridgePasswordIndex`、`BridgeCredentialRepository` 与 bridge 自有 MDK 副本。不调用 `ImePasswordIndex`/`ImeVaultSourceCache`/`SessionManager`/`SecondarySessionManager`/`processCachedMdk`/`canAccessVaultNowStrict`。
+- 验证声明：实现与 JVM 单元测试由 GitHub Actions 云端执行；本仓库不接受未经设备验证的“真机通过”声明。详见下文“未验证范围”。
+
+## 认证矩阵
+
+| 设备条件 | 平台认证 | 主密码 |
+| --- | --- | --- |
+| 无安全锁屏 | 不可用 | 不可用 |
+| vault 未设置主密码 / MDK 材料不完整 | 不可用 | 不可用 |
+| API 30+，强生物可用 | 必须完成（强生物或设备凭据） | **不提供**（取消/错误/异常/生物 MDK 不可用均拒绝） |
+| API 30+，仅有设备凭据 | 必须完成设备凭据 | **不提供** |
+| API 26–29，强生物可用 | 必须先完成强生物 | 保留回退（取消/错误/异常或生物 MDK 不可读） |
+| API 26–29，无强生物 | 不要求 | 主密码是唯一认证方式 |
+
+`MonicaBridgeAuthActivity` 只有完成独立认证（且 API 30+ 必须观察到 `onAuthenticationSucceeded`、处于前台）才可能返回 `RESULT_OK`；不检查主应用/IME 解锁状态。`BridgeAuthController` 是上述状态机的纯逻辑实现，由 JVM 测试覆盖。
+
+## 安全不变式与评审项
+
+- **C-1**：API 30+ 永不回退主密码；平台认证成功状态、前台/生命周期门禁与取消/异常矩阵见 `BridgeAuthController` 与 `BridgeAuthControllerTest`。
+- **I-1**：`BridgeSessionStore` 按 client identity（UID/包名/证书 + 客户端公钥指纹）索引，`markAuthorized`/`exchange`/`closeSession`/`revokeCaller` 原子撤销旧 session/authToken；每个 client identity 最多一个活跃 session。
+- **I-2**：AuthActivity `onStop`/`onDestroy` 取消异步工作并锁定 bridge vault；后台禁止 `finalizeApproval`/`publishResult`；`onAuthenticationSucceeded` 后必须处于前台。
+- **I-3**：`getEntrySecret` 读取后、签名返回前复核 allowlist、session、配对与 `BridgeVaultSession` generation；任一项并发失效则丢弃明文并返回拒绝。
+- **I-4**：设置页展示/撤销已配对客户端；allowlist 移除联动撤销对应配对；关闭 bridge 清除全部配对；bridge 进程在 pairing 失效时撤销该调用方会话。
+- **I-5**：握手按调用方速率限制、clientNonce 一次性去重、confirmed 上限；`closeAuthorization` 速率限制；AuthActivity token 启动限速；confirm 签名失败不改动状态/配对；屏幕关闭 receiver 注册失败 fail-closed。
+- **I-6**：认证/生命周期纯控制器由 JVM 测试覆盖；设备/Robolectric/仪器测试缺口在下文明确列出。
+- **I-7**：CI 增加 `assembleDebug`、`compileImeBridgeKotlin`、lint、IME 回归与 `libs/**` 路径触发（见 `.github/workflows/imebridge-ci.yml`）。
+- **I-8**：本文件覆盖迁移、签名、GPL/MIT/fork 说明与未验证声明。
+- **I-9**：设置入口使用共享 `Setting` 定义并自动进入设置搜索；全部语言字符串补齐（见 `values*/strings.xml`）。
+- **I-10**：`BridgeSecurityIsolationTest` 校验 `SecurityManager` bridge 只读接口不触碰共享会话/process MDK、本地 DAO 元数据投影不 SELECT password、bridge MDK API 仅 bridge 包引用。
+
+## 构建与专用签名
+
+- 变体：`imeBridge` buildType（`initWith release`、压缩/混淆、与 debug/release 相同的 `applicationId=takagi.ru.monica`），不影响既有 `assembleDebug`/`assembleRelease` CI 任务名。
+- 签名材料只保存在仓库外：
+  - keystore：`/root/Projects/monica-signing/monica-imebridge-release.jks`（本地环境，不提交）
+  - 密码文件：同目录 `.pass`（不提交）
+  - 外部 properties：`/root/Projects/monica-signing/monica-imebridge-signing.properties`（600；不提交），字段 `storeFile` / `storePassword` / `keyAlias` / `keyPassword`。
+- 签名别名：`monica-imebridge`；证书 SHA-256：`D2:92:C7:1C:EA:0C:5C:72:8E:7C:F3:FC:21:80:2E:2D:68:52:E9:7F:FA:69:9F:07:74:9D:41:37:A9:5F:98:30`。
+- 构建命令（需要上述签名配置；CI 中通过 secrets 注入）：
+
+```bash
+cd "Monica for Android"
+./gradlew :app:assembleImeBridge -PmonicaImeBridgeSigningProperties=/path/to/monica-imebridge-signing.properties
+```
+
+- 环境变量替代：`MONICA_IMEBRIDGE_KEYSTORE`、`MONICA_IMEBRIDGE_KEYSTORE_PASSWORD`、`MONICA_IMEBRIDGE_KEY_ALIAS`、`MONICA_IMEBRIDGE_KEY_PASSWORD`。
+- 未配置专用签名时，`assembleImeBridge`/`packageImeBridge*` 会失败快检；`assembleDebug`/`assembleRelease` 不受影响。
+- 禁止将 keystore、密码、`local.properties` 或构建日志提交到仓库。
+
+## 数据迁移（本地库）
+
+1. 在官方 Monica（`takagi.ru.monica`）中为本地库设置主密码，导出**加密备份**并确认备份可用于恢复；保留原安装直到验证完成。
+2. 由于 fork 使用不同签名，Android 不允许同签名覆盖安装。验证迁移时先卸载官方应用，再安装同包名的 fork；官方卸载会清空系统 Autofill 服务选择，需重新选择。
+3. 在 fork 中设置相同主密码并导入加密备份；确认旧记录、搜索、单条密码读取和新建记录正常。
+4. v1 仅导入/读取本地库；KeePass/MDBX/Bitwarden 数据不在本次范围，不得声称已迁移。
+
+> 以上迁移步骤尚未在真机执行验收；仅作为操作说明，不代表已通过。
+
+## 许可证与 fork 说明
+
+- Monica 主工程：GPL-3.0（见仓库根 `LICENSE`）。本 fork 保留原始版权与许可证；对外分发修改版本时需遵守 GPL-3.0 源码提供义务。
+- `libs/monica-bridge-api`：MIT（见子模块 `LICENSE`/`README.md`）；子模块固定 commit `8caa6f4`，不在本 fork 中修改。
+- 本 fork 的 IME bridge 实现仅存在于 Monica Android 仓库；Fcitx 客户端不吸收 Monica 源码，仅按 MIT 协议实现同一 AIDL/canonical 契约。
+- 发布前需人工完成许可证与安全评审；本文件不替代法律意见。
+
+## 未验证范围（不得声称通过）
+
+- 真机/模拟器认证矩阵：API 26/28/30+、强生物、仅设备凭据、无安全锁屏、生物 MDK 窗口、Keystore 密钥丢失/重建、设备凭据回退；`MonicaImeBridgeServiceTest` 仪器测试未落地。
+- 真实本地库迁移：导出 → 卸载官方 → 安装 fork → 导入；未验证真实备份、旧数据保留与 Autofill 重选。
+- `assembleImeBridge` 云端/本地签名构建与最终 APK 证书 pin（Task 9 Fcitx 端）。
+- 设置页在真机上的已安装 IME 可见性/证书解析与配对撤销联动。
+- 全量 `assembleDebug`（含 Rust/JNI 目标 ABI）、lint、IME 回归测试结果以云端 CI 当前状态为准；本地不运行 Gradle。

@@ -124,7 +124,8 @@ sealed interface BridgeSessionValidation {
  *   `getAuthorizationState` 是唯一兑换点，且原子消费（并发兑换仅一个成功）；认证取消/
  *   失败时保持 PENDING，可在 120 秒内用同一 token 重试；只能成功兑换一次；
  * - `sessionToken`：认证后首次兑换签发、60 秒、绑定上述身份 + sessionId + scope；有效期
- *   内可多次签名调用；关闭/过期/撤销立即失效；
+ *   内可多次签名调用；关闭/过期/撤销立即失效；每个 client identity 最多一个活跃 session，
+ *   markAuthorized/exchange/closeSession/revokeCaller 原子撤销旧 session 与 authToken；
  * - 本类不持有或访问密码、vault key、主应用/IME 会话；只存在当前 bridge 进程内存中，
  *   服务解绑或进程销毁即消失。
  *

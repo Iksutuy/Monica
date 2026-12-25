@@ -57,6 +57,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import takagi.ru.monica.R
+import takagi.ru.monica.ui.screens.Setting
+import takagi.ru.monica.ui.screens.settingsSearchAnchor
 
 /**
  * 已安装输入法条目（设置页展示/添加用）。
@@ -104,10 +106,11 @@ private fun pairingPublicKeyFingerprint(publicKeyBase64: String): String =
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImeBridgeSettingsEntry(onClick: () -> Unit, shape: Shape) {
+fun ImeBridgeSettingsEntry(setting: Setting, onClick: () -> Unit, shape: Shape) {
+    val title = stringResource(setting.titleRes)
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().settingsSearchAnchor(title),
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
@@ -123,14 +126,16 @@ fun ImeBridgeSettingsEntry(onClick: () -> Unit, shape: Shape) {
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.ime_bridge_settings_title),
+                    text = title,
                     style = MaterialTheme.typography.bodyLarge,
                 )
-                Text(
-                    text = stringResource(R.string.ime_bridge_settings_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (setting.summaryRes != 0) {
+                    Text(
+                        text = stringResource(setting.summaryRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -160,7 +165,7 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
     var entries by remember { mutableStateOf(allowlist.entries()) }
     var pairedEntries by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var pairingRefresh by remember { mutableIntStateOf(0) }
-    var installedImes by remember { mutableStateOf(loadInstalledImes(context)) }
+    var installedImes by remember { mutableStateOf<List<InstalledIme>>(emptyList()) }
     var manualPackage by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var confirmCandidate by remember { mutableStateOf<AllowlistCandidate?>(null) }
@@ -168,6 +173,10 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
 
     LaunchedEffect(pairingRefresh) {
         pairedEntries = withContext(Dispatchers.IO) { storage.listPaired() }
+    }
+
+    LaunchedEffect(Unit) {
+        installedImes = withContext(Dispatchers.IO) { loadInstalledImes(context) }
     }
 
     val refresh: () -> Unit = {
@@ -505,15 +514,23 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                     onClick = {
                         confirmCandidate = null
                         requireDeviceAuth {
-                            allowlist.addEntry(candidate.packageName, candidate.certSha256Hex)
-                            refresh()
-                            manualPackage = ""
-                            installedImes = loadInstalledImes(context)
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.ime_bridge_added_message),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            scope.launch {
+                                val added = withContext(Dispatchers.IO) {
+                                    allowlist.addEntry(candidate.packageName, candidate.certSha256Hex)
+                                }
+                                refresh()
+                                manualPackage = ""
+                                installedImes = withContext(Dispatchers.IO) { loadInstalledImes(context) }
+                                if (added) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.ime_bridge_added_message),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    errorText = context.getString(R.string.ime_bridge_manual_package_no_signer)
+                                }
+                            }
                         }
                     },
                 ) {
