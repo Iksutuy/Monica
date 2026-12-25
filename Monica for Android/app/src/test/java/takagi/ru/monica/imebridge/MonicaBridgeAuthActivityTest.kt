@@ -87,7 +87,7 @@ class MonicaBridgeAuthActivityTest {
 
         val resolver = FakeBridgeCallerResolver(
             packagesByUid = mapOf(callerUid to listOf(callerPackage)),
-            signers = mapOf(callerPackage to BridgeSignerResolution.Exact(certBytes)),
+            signers = mapOf(callerPackage to BridgeSignerResolution.Exact(certSha)),
         )
         val allowlist = BridgeAllowlist(BridgeConfigStore(tempFile()), resolver)
         assertTrue(allowlist.addEntry(callerPackage, BridgeCryptoUtils.hex(certSha)))
