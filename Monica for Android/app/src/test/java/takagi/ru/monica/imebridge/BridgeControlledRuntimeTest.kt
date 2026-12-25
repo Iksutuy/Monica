@@ -97,6 +97,7 @@ class BridgeControlledRuntimeTest {
         now += MonicaBridgeContract.AUTH_TOKEN_TTL_MS + 1
         val expiredLookup = sessionStore.validateForLaunch(issued.authToken, caller.packageName, certHex)
         assertEquals(BridgeSessionFailure.EXPIRED, (expiredLookup as BridgeAuthTokenLookup.Invalid).reason)
+        // validateForLaunch 已移除过期记录，随后 exchange 返回 AUTH_REQUIRED（仍拒绝）
         val expiredExchange = sessionStore.exchange(
             issued.authToken,
             caller,
@@ -104,7 +105,7 @@ class BridgeControlledRuntimeTest {
             handshakeId,
             MonicaBridgeContract.SCOPE_ALL,
         )
-        assertEquals(BridgeSessionFailure.EXPIRED, (expiredExchange as BridgeExchangeOutcome.Failure).reason)
+        assertEquals(BridgeSessionFailure.AUTH_REQUIRED, (expiredExchange as BridgeExchangeOutcome.Failure).reason)
 
         // 已消费：重新签发并完成 exchange 后再次 validate/exchange 被拒绝
         val second = sessionStore.issueAuthToken(handshakeId, caller, publicKey, MonicaBridgeContract.SCOPE_ALL)!!
