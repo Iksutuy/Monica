@@ -193,7 +193,9 @@ class MonicaBridgeAuthActivityTest {
         val ctor = cls.declaredConstructors.firstOrNull { it.parameterCount == 2 }
             ?: error("AuthenticationResult constructor not found")
         ctor.isAccessible = true
-        return runCatching { ctor.newInstance(null, 0) }.getOrElse {
+        return runCatching {
+            ctor.newInstance(null, 0) as AndroidXBiometricPrompt.AuthenticationResult
+        }.getOrElse {
             val unsafeClass = Class.forName("sun.misc.Unsafe")
             val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
             unsafeClass.getMethod("allocateInstance", Class::class.java)
