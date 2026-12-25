@@ -520,7 +520,9 @@ androidComponents.finalizeDsl { dsl ->
 
 // imeBridge 发布构建必须使用专用签名；缺失配置时仅阻止该变体打包，不影响 debug/release。
 tasks.configureEach { task ->
-    if ((task.name == 'assembleImeBridge' || task.name == 'bundleImeBridge' || task.name.startsWith('packageImeBridge')) && !imeBridgeSigningReady) {
+    def imeBridgePackageTask = task.name.startsWith('packageImeBridge') &&
+            !task.name.contains('Resources')
+    if ((task.name == 'assembleImeBridge' || task.name == 'bundleImeBridge' || imeBridgePackageTask) && !imeBridgeSigningReady) {
         task.doFirst {
             throw new GradleException('imeBridge 发布构建缺少专用签名：请设置 MONICA_IMEBRIDGE_KEYSTORE / _KEYSTORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD，或提供仓库外 monicaImeBridgeSigningProperties 文件。')
         }
