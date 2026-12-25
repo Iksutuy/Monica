@@ -322,13 +322,14 @@ class MonicaImeBridgeService : Service() {
                 val result = runtime.handshakeManager.confirmHandshake(caller, request)
                 val envelope = result.envelope
                 val signed = envelope?.serverSignature
-                if (result.status == MonicaBridgeContract.STATUS_OK &&
+                val status = envelope?.status
+                if (status == MonicaBridgeContract.STATUS_OK &&
                     (signed == null || signed.isEmpty())
                 ) {
                     BridgeLogger.warn(BridgeLogEvent.HANDSHAKE_REJECTED)
                     return confirmError(runtime, caller, MonicaBridgeContract.STATUS_DENIED)
                 }
-                if (result.status == MonicaBridgeContract.STATUS_OK) {
+                if (status == MonicaBridgeContract.STATUS_OK) {
                     BridgeLogger.info(BridgeLogEvent.HANDSHAKE_CONFIRMED)
                 } else {
                     BridgeLogger.warn(BridgeLogEvent.HANDSHAKE_REJECTED)

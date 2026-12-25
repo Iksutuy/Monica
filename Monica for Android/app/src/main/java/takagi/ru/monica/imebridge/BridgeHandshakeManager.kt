@@ -78,6 +78,8 @@ class BridgeHandshakeManager(
     private val lock = Any()
     private val pending = HashMap<String, PendingHandshake>()
     private val confirmed = HashMap<String, ConfirmedHandshake>()
+    // 已使用的 clientNonce（callerKey|nonceHex -> 过期时间），防止握手请求重放/重复使用。
+    private val seenClientNonces = HashMap<String, Long>()
 
     /**
      * 处理 `beginHandshake`。
