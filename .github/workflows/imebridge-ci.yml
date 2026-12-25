@@ -52,6 +52,7 @@ jobs:
 
   ime-bridge-compile:
     name: Compile imeBridge variant
+    needs: ime-bridge-unit
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -77,6 +78,7 @@ jobs:
 
   ime-bridge-assemble-debug:
     name: Assemble debug APK
+    needs: ime-bridge-compile
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     defaults:
@@ -116,6 +118,7 @@ jobs:
 
   ime-bridge-lint:
     name: Lint debug
+    needs: ime-bridge-compile
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -165,6 +168,7 @@ jobs:
 
   ime-regression:
     name: IME regression unit tests
+    needs: ime-bridge-unit
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:

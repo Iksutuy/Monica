@@ -13,10 +13,14 @@ for attempt in 1 2 3 4 5; do
   if [ "$status" -eq 0 ]; then
     exit 0
   fi
+  # Real test/lint failures must not be retried (even if their output mentions resolution).
+  if grep -qE 'Task :app:testDebugUnitTest FAILED|Task :app:lintDebug FAILED|Task :app:lintAnalyzeDebug FAILED' "$log"; then
+    exit "$status"
+  fi
   if ! grep -qE 'Could not download|status code 429|Could not GET|Plugin \[id:|Could not resolve' "$log"; then
     exit "$status"
   fi
   echo "Transient dependency resolution failure (attempt $attempt); retrying..." >&2
-  sleep $((attempt * 30))
+  sleep $((attempt * 45))
 done
 exit 1

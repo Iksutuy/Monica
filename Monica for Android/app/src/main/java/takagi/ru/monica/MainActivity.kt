@@ -1,5 +1,6 @@
 package takagi.ru.monica
 
+import android.annotation.SuppressLint
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
@@ -673,6 +674,8 @@ class MainActivity : BaseMonicaActivity() {
     }
 }
 
+@SuppressLint("UnrememberedGetBackStackEntry")
+// getBackStackEntry 受 remember(currentRoute, navController) 保护；lint 规则无法看穿内部 try/catch。
 @Composable
 fun MonicaApp(
     repository: PasswordRepository,
