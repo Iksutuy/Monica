@@ -187,6 +187,9 @@ android {
         // 官方 takagi.ru.monica，便于同包名迁移（官方数据导出/导入见迁移文档）。
         imeBridge {
             initWith release
+            // 子模块（hyperos-hooks/mdbx-engine 等）仅声明 debug/release；imeBridge 编译/运行
+            // 依赖回退到 release 变体，避免 imeBridgeCompileClasspath 无匹配 variant。
+            matchingFallbacks = ['release', 'debug']
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
