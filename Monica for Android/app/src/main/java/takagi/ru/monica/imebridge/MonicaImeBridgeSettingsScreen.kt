@@ -153,6 +153,16 @@ fun ImeBridgeSettingsEntry(setting: Setting, onClick: () -> Unit, shape: Shape) 
 @Composable
 fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val authErrorUnavailableText = stringResource(R.string.ime_bridge_auth_error_unavailable)
+    val authUnavailableNoLockText = stringResource(R.string.ime_bridge_auth_unavailable_no_lock)
+    val verifyDeviceTitleText = stringResource(R.string.ime_bridge_verify_device_title)
+    val verifyDeviceMessageText = stringResource(R.string.ime_bridge_verify_device_message)
+    val authUnavailableNoAuthText = stringResource(R.string.ime_bridge_auth_unavailable_no_auth)
+    val removedMessageText = stringResource(R.string.ime_bridge_removed_message)
+    val pairingRevokedMessageText = stringResource(R.string.ime_bridge_pairing_revoked_message)
+    val manualPackageInvalidText = stringResource(R.string.ime_bridge_manual_package_invalid)
+    val manualPackageNoSignerText = stringResource(R.string.ime_bridge_manual_package_no_signer)
+    val addedMessageText = stringResource(R.string.ime_bridge_added_message)
     val allowlist = remember {
         BridgeAllowlist(
             BridgeConfigStore(File(context.filesDir, "imebridge/config.properties")),
@@ -198,22 +208,22 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
         if (result.resultCode == Activity.RESULT_OK && action != null) {
             action()
         } else if (action != null) {
-            errorText = context.getString(R.string.ime_bridge_auth_error_unavailable)
+            errorText = authErrorUnavailableText
         }
     }
 
     val requireDeviceAuth: (() -> Unit) -> Unit = { action ->
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (keyguard == null || !keyguard.isDeviceSecure) {
-            errorText = context.getString(R.string.ime_bridge_auth_unavailable_no_lock)
+            errorText = authUnavailableNoLockText
         } else {
             @Suppress("DEPRECATION")
             val intent = keyguard.createConfirmDeviceCredentialIntent(
-                context.getString(R.string.ime_bridge_verify_device_title),
-                context.getString(R.string.ime_bridge_verify_device_message),
+                verifyDeviceTitleText,
+                verifyDeviceMessageText,
             )
             if (intent == null) {
-                errorText = context.getString(R.string.ime_bridge_auth_unavailable_no_auth)
+                errorText = authUnavailableNoAuthText
             } else {
                 errorText = null
                 pendingAction = action
@@ -329,7 +339,7 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                                             refresh()
                                             Toast.makeText(
                                                 context,
-                                                context.getString(R.string.ime_bridge_removed_message),
+                                                removedMessageText,
                                                 Toast.LENGTH_SHORT,
                                             ).show()
                                         }
@@ -395,7 +405,7 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                                             pairingRefresh++
                                             Toast.makeText(
                                                 context,
-                                                context.getString(R.string.ime_bridge_pairing_revoked_message),
+                                                pairingRevokedMessageText,
                                                 Toast.LENGTH_SHORT,
                                             ).show()
                                         }
@@ -479,7 +489,7 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                             val pkg = manualPackage.trim()
                             val resolver = AndroidBridgeCallerResolver(context)
                             if (!resolver.isInstalled(pkg)) {
-                                errorText = context.getString(R.string.ime_bridge_manual_package_invalid)
+                                errorText = manualPackageInvalidText
                             } else {
                                 when (val signing = resolver.resolveCurrentSigner(pkg)) {
                                     is BridgeSignerResolution.Exact -> {
@@ -487,7 +497,7 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                                         confirmCandidate = AllowlistCandidate(pkg, cert)
                                     }
                                     else -> {
-                                        errorText = context.getString(R.string.ime_bridge_manual_package_no_signer)
+                                        errorText = manualPackageNoSignerText
                                     }
                                 }
                             }
@@ -536,11 +546,11 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                                 if (added) {
                                     Toast.makeText(
                                         context,
-                                        context.getString(R.string.ime_bridge_added_message),
+                                        addedMessageText,
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                 } else {
-                                    errorText = context.getString(R.string.ime_bridge_manual_package_no_signer)
+                                    errorText = manualPackageNoSignerText
                                 }
                             }
                         }

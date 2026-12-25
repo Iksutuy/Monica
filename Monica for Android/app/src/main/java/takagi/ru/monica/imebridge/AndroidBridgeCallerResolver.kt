@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.RequiresApi
 
 /**
  * 基于 Android PackageManager 的调用方身份解析器。
@@ -61,6 +62,7 @@ internal class AndroidBridgeCallerResolver(context: Context) : BridgeCallerResol
     }
 
     /** API 28+：只检查当前签名者集合，忽略历史证书。 */
+    @RequiresApi(Build.VERSION_CODES.P)
     private fun resolveModern(info: PackageInfo): BridgeSignerResolution {
         val signingInfo = info.signingInfo ?: return BridgeSignerResolution.Missing
         if (signingInfo.hasMultipleSigners()) return BridgeSignerResolution.Multiple
