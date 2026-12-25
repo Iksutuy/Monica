@@ -4371,4 +4371,5 @@ Signing certificate SHA-256: %2$s</string>
     <string name="ime_bridge_pairing_key_label">Client key fingerprint: %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">Revoke</string>
     <string name="ime_bridge_pairing_revoked_message">Pairing revoked; old sessions are invalidated on the next call.</string>
+    <string name="ime_bridge_pairing_server_label">Server identity fingerprint: %1$s</string>
 </resources>

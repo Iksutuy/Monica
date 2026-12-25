@@ -4694,4 +4694,5 @@
     <string name="ime_bridge_pairing_key_label">클라이언트 키 지문: %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">취소</string>
     <string name="ime_bridge_pairing_revoked_message">페어링이 취소되었습니다. 이전 세션은 다음 호출에서 무효화됩니다.</string>
+    <string name="ime_bridge_pairing_server_label">서버 ID 지문: %1$s</string>
 </resources>

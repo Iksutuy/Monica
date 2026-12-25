@@ -82,6 +82,7 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
     private var decision: BridgeAuthDecision? = null
     private var pairingState: BridgePairingState = BridgePairingState.UNPAIRED
     private var authController: BridgeAuthController? = null
+    private val authLease = BridgeAuthLease()
     private var workJob: Job? = null
     private var promptActive = false
     private var pendingBackgroundCleanup = false
@@ -152,8 +153,10 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         pendingBackgroundCleanup = false
         passwordInput = ""
         passwordVisible = false
-        runtime?.vaultSession?.lock()
-        authController?.onBackground()
+        if (authLease.shouldLockVaultOnBackground()) {
+            authController?.onBackground()
+            runtime?.vaultSession?.let { authLease.lockVaultOnBackgroundIfNeeded(it) }
+        }
         if (!resultPublished && !isChangingConfigurations) {
             setResult(RESULT_CANCELED)
         }
@@ -170,8 +173,10 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         passwordInput = ""
         passwordVisible = false
         errorRes = null
-        authController?.onBackground()
-        runtime?.vaultSession?.lock()
+        if (authLease.shouldLockVaultOnBackground()) {
+            authController?.onBackground()
+            runtime?.vaultSession?.let { authLease.lockVaultOnBackgroundIfNeeded(it) }
+        }
     }
 
     /** 当前 Activity 是否处于前台可见状态；后台禁止 finalize/publish。 */
@@ -454,6 +459,8 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         if (resultPublished) return
         resultPublished = true
         workJob = null
+        // 成功发布 RESULT_OK 后保留刚解锁的 vault（60s TTL/显式撤销），失败/取消仍锁。
+        authLease.onApprovalPublished(success)
         if (success) {
             setResult(RESULT_OK)
         } else {

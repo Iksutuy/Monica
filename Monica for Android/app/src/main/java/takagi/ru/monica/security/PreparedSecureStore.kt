@@ -90,6 +90,16 @@ internal object PreparedSecureStore {
         return checked.delegate
     }
 
+    /**
+     * bridge 进程专用 unwrap：存储失效时只抛异常，不调用 SessionManager/SecondarySessionManager
+     * 的 markLocked，也不清理主应用运行时解锁缓存（I-10）。
+     */
+    internal fun unwrapForBridge(preferences: SharedPreferences): SharedPreferences {
+        val checked = preferences as? CheckedPreferences ?: return preferences
+        checked.checkActive(lockSharedSessions = false)
+        return checked.delegate
+    }
+
     // Do not acquire LocalVaultRecovery's monitor here: a slow staged recovery can hold it.
     // Read the small atomic selector itself so another live process cannot keep the old store.
     private fun selector(directory: String): String? {
@@ -194,7 +204,7 @@ internal object PreparedSecureStore {
                     delegate.getString(LocalVaultRecovery.GENERATION, null) == inFlight.oldGeneration)
         }
 
-        fun checkActive() {
+        fun checkActive(lockSharedSessions: Boolean = true) {
             fun current(): Boolean = runCatching {
                 if (directory in pendingMirrors) return@runCatching false
                 val beforeRead = mirrorCommits[directory]
@@ -227,9 +237,11 @@ internal object PreparedSecureStore {
             // bounded observation avoids treating that completed local publication as a lock.
             if (!current() && !current()) {
                 invalidate()
-                SecurityManager.clearRuntimeUnlockCache()
-                SessionManager.markLocked()
-                SecondarySessionManager.markLocked()
+                if (lockSharedSessions) {
+                    SecurityManager.clearRuntimeUnlockCache()
+                    SessionManager.markLocked()
+                    SecondarySessionManager.markLocked()
+                }
                 throw SecureStorageUnavailableException(SecurePreferencesStore.MONICA, "SECURE_STORAGE_CHANGED")
             }
         }

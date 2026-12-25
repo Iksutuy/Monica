@@ -4695,4 +4695,5 @@ Certificado de firma SHA-256: %2$s</string>
     <string name="ime_bridge_pairing_key_label">Huella de la clave del cliente: %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">Revocar</string>
     <string name="ime_bridge_pairing_revoked_message">Emparejamiento revocado; las sesiones antiguas se invalidarán en la próxima llamada.</string>
+    <string name="ime_bridge_pairing_server_label">Huella de identidad del servidor: %1$s</string>
 </resources>

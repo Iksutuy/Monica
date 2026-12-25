@@ -4574,4 +4574,5 @@
     <string name="ime_bridge_pairing_key_label">クライアント キーのフィンガープリント: %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">取り消し</string>
     <string name="ime_bridge_pairing_revoked_message">ペアリングを取り消しました。古いセッションは次回の呼び出しで無効になります。</string>
+    <string name="ime_bridge_pairing_server_label">サーバー ID のフィンガープリント: %1$s</string>
 </resources>

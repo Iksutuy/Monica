@@ -4371,4 +4371,5 @@ Certificat de signature SHA-256 : %2$s</string>
     <string name="ime_bridge_pairing_key_label">Empreinte de la clé client : %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">Révoquer</string>
     <string name="ime_bridge_pairing_revoked_message">Appairage révoqué ; les anciennes sessions seront invalidées au prochain appel.</string>
+    <string name="ime_bridge_pairing_server_label">Empreinte d’identité du serveur : %1$s</string>
 </resources>

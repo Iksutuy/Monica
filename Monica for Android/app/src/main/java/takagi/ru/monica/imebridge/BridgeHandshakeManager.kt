@@ -170,6 +170,15 @@ class BridgeHandshakeManager(
      * @return 带 server 签名的确认结果信封。
      */
     fun confirmHandshake(caller: BridgeCallerIdentity, confirmation: ClientHandshake?): ConfirmResult {
+        // confirmHandshake 同样限速：未知/伪造 handshakeId 也不能无限触发服务端签名。
+        if (!rateLimiter.tryAcquire(
+                handshakeCallerKey(caller) + "|confirm",
+                null,
+                BridgeRateLimitKind.SENSITIVE,
+            )
+        ) {
+            return confirmResult(signConfirmError(MonicaBridgeContract.STATUS_RATE_LIMITED, caller, null))
+        }
         if (confirmation == null) {
             return confirmResult(
                 signConfirmError(MonicaBridgeContract.STATUS_DENIED, caller, null)

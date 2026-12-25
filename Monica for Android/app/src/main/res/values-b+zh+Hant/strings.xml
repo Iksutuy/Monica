@@ -4366,4 +4366,5 @@
     <string name="ime_bridge_pairing_key_label">用戶端金鑰指紋：%1$s</string>
     <string name="ime_bridge_pairing_revoke_button">撤銷配對</string>
     <string name="ime_bridge_pairing_revoked_message">配對已撤銷；舊工作階段將在下一次呼叫時失效。</string>
+    <string name="ime_bridge_pairing_server_label">伺服器身分指紋：%1$s</string>
 </resources>

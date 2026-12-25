@@ -172,4 +172,14 @@ class BridgeRateLimiterTest {
         limiter.forgetSession("session")
         assertTrue(limiter.tryAcquire("client", "session", BridgeRateLimitKind.SECRET))
     }
+    @Test
+    fun authLaunchTokenAttemptsUseSensitiveWindowPerCallerPackage() {
+        val key = "auth-launch|org.fcitx.fcitx5.android"
+        repeat(MonicaBridgeContract.MAX_SENSITIVE_CALLS_PER_WINDOW) {
+            assertTrue(limiter.tryAcquire(key, null, BridgeRateLimitKind.SENSITIVE))
+        }
+        assertFalse(limiter.tryAcquire(key, null, BridgeRateLimitKind.SENSITIVE))
+        assertTrue(limiter.tryAcquire("auth-launch|other.package", null, BridgeRateLimitKind.SENSITIVE))
+    }
+
 }

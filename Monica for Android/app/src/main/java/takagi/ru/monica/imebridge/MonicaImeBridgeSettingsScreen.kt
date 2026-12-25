@@ -164,6 +164,7 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
     var enabled by remember { mutableStateOf(allowlist.isEnabled()) }
     var entries by remember { mutableStateOf(allowlist.entries()) }
     var pairedEntries by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var serverFingerprint by remember { mutableStateOf<String?>(null) }
     var pairingRefresh by remember { mutableIntStateOf(0) }
     var installedImes by remember { mutableStateOf<List<InstalledIme>>(emptyList()) }
     var manualPackage by remember { mutableStateOf("") }
@@ -172,7 +173,11 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     LaunchedEffect(pairingRefresh) {
-        pairedEntries = withContext(Dispatchers.IO) { storage.listPaired() }
+        val loaded = withContext(Dispatchers.IO) {
+            storage.listPaired() to storage.readServerIdentityFingerprint()
+        }
+        pairedEntries = loaded.first
+        serverFingerprint = loaded.second
     }
 
     LaunchedEffect(Unit) {
@@ -341,6 +346,13 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                     text = stringResource(R.string.ime_bridge_pairing_title),
                     style = MaterialTheme.typography.titleMedium,
                 )
+                serverFingerprint?.takeIf { it.isNotBlank() }?.let { fingerprint ->
+                    Text(
+                        text = stringResource(R.string.ime_bridge_pairing_server_label, fingerprint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (pairedEntries.isEmpty()) {
                     Text(
                         text = stringResource(R.string.ime_bridge_pairing_empty),

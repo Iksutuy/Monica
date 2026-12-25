@@ -380,6 +380,25 @@ internal class LocalVaultRecovery(private val context: Context) {
         }
     }
 
+    /**
+     * bridge 进程专用只读 validate（I-10）：不调用 refreshPreferenceCache/refreshSameCredentialMirror，
+     * 因此不会触发 SessionManager/SecondarySessionManager 的 markLocked 或清理主应用运行时缓存；
+     * 任何不一致均 fail-closed 抛异常，不写入 enrollment envelope。
+     */
+    internal fun validateForBridge(prefs: SharedPreferences) = locked {
+        val selectorAtStart = selector(directory)
+        PreparedSecureStore.unwrapForBridge(prefs)
+        val doc = currentEnvelope() ?: return@locked
+        checkMirror(prefs, doc)
+        PasswordKdf.fromValues(prefs.all)
+        if (fingerprint(prefs.all, doc.getInt("version")) != doc.getString("credentials")) {
+            throw SecureStorageUnavailableException(SecurePreferencesStore.MONICA, "RECOVERY_CREDENTIALS_CHANGED")
+        }
+        check(selector(directory) == selectorAtStart) {
+            "Secure preference store changed; reopen required"
+        }
+    }
+
     /** SharedPreferences caches are process-local. Reload the exact encrypted disk map under
      * the writer lock; MODE_MULTI_PROCESS's timestamp heuristic is not an integrity check. */
     fun refreshPreferenceCache(preserveSessionIfSameCredentials: Boolean = true) = locked {

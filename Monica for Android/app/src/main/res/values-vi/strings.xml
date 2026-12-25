@@ -4587,4 +4587,5 @@ Chứng chỉ ký SHA-256: %2$s</string>
     <string name="ime_bridge_pairing_key_label">Vân tay khóa ứng dụng: %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">Thu hồi</string>
     <string name="ime_bridge_pairing_revoked_message">Đã thu hồi ghép nối; các phiên cũ sẽ bị vô hiệu hóa ở lần gọi tiếp theo.</string>
+    <string name="ime_bridge_pairing_server_label">Vân tay nhận dạng máy chủ: %1$s</string>
 </resources>

@@ -4381,4 +4381,5 @@ Sertifikat penandatanganan SHA-256: %2$s</string>
     <string name="ime_bridge_pairing_key_label">Sidik jari kunci klien: %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">Cabut</string>
     <string name="ime_bridge_pairing_revoked_message">Pemasangan dicabut; sesi lama akan menjadi tidak valid pada panggilan berikutnya.</string>
+    <string name="ime_bridge_pairing_server_label">Sidik jari identitas server: %1$s</string>
 </resources>

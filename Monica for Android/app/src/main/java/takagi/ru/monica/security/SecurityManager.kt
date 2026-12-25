@@ -488,11 +488,13 @@ class SecurityManager private constructor(
      */
     internal fun readBridgeMdkWithPassword(password: String): ByteArray? {
         return try {
-            PreparedSecureStore.unwrap(sharedPreferences)
-            if (!isMasterPasswordSet()) return null
-            localRecovery.validate(sharedPreferences)
-            val values = sharedPreferences.all
-            if (values[MDK_READY_KEY] != true) return null
+            // I-10：bridge 专用 unwrap/validate 不触发 SessionManager/SecondarySessionManager
+            // markLocked，也不清理主应用运行时解锁缓存；所有读取使用 unwrapped 原始偏好。
+            val prefs = PreparedSecureStore.unwrapForBridge(sharedPreferences)
+            if (!hasBridgeMasterPasswordMaterial(prefs)) return null
+            if (!prefs.getBoolean(MDK_READY_KEY, false)) return null
+            localRecovery.validateForBridge(prefs)
+            val values = prefs.all
             if (!LocalPasswordCredentials.verify(password, values)) return null
             LocalPasswordCredentials.unwrap(password, values).takeIf { it.size == 32 }
         } catch (_: Exception) {
@@ -503,18 +505,18 @@ class SecurityManager private constructor(
     /**
      * bridge 独立进程专用：在 AuthActivity 完成独立平台认证后读取 Keystore/生物包装 MDK。
      *
-     * 安全前提：只供 `:bridge` 进程调用；不填充 `processCachedMdk`，不修改主应用/IME 会话。
-     * 包装密钥不存在、认证窗口失效或认证错误均返回 null（fail-closed）。
+     * 安全前提：只供 `:bridge` 进程调用；不填充 `processCachedMdk`，不触发主应用/IME 会话
+     * markLocked；包装密钥不存在、认证窗口失效或认证错误均返回 null（fail-closed）。
      *
      * @return 32 字节 MDK 副本；不可用时为 null。
      */
     internal fun readBridgeMdkWithBiometric(): ByteArray? {
         return try {
-            PreparedSecureStore.unwrap(sharedPreferences)
-            if (!isMasterPasswordSet()) return null
-            localRecovery.validate(sharedPreferences)
-            val values = sharedPreferences.all
-            if (values[MDK_READY_KEY] != true) return null
+            val prefs = PreparedSecureStore.unwrapForBridge(sharedPreferences)
+            if (!hasBridgeMasterPasswordMaterial(prefs)) return null
+            if (!prefs.getBoolean(MDK_READY_KEY, false)) return null
+            localRecovery.validateForBridge(prefs)
+            val values = prefs.all
             readPersistentBiometricMdk(values).takeIf { it.size == 32 }
         } catch (_: Exception) {
             null
@@ -528,12 +530,22 @@ class SecurityManager private constructor(
      */
     internal fun hasBridgeVaultKeyMaterial(): Boolean {
         return try {
-            PreparedSecureStore.unwrap(sharedPreferences)
-            isMasterPasswordSet() && sharedPreferences.getBoolean(MDK_READY_KEY, false)
+            val prefs = PreparedSecureStore.unwrapForBridge(sharedPreferences)
+            hasBridgeMasterPasswordMaterial(prefs) && prefs.getBoolean(MDK_READY_KEY, false)
         } catch (_: Exception) {
             false
         }
     }
+
+    /** bridge 只读路径的主密码材料检查（与 [isMasterPasswordSet] 语义一致，但不触碰会话）。 */
+    private fun hasBridgeMasterPasswordMaterial(prefs: SharedPreferences): Boolean = runCatching {
+        prefs.contains(MASTER_PASSWORD_HASH_KEY) ||
+            prefs.contains(MASTER_PASSWORD_SALT_KEY) ||
+            prefs.contains(MDK_PASSWORD_BLOB_KEY) ||
+            prefs.contains(MDK_PASSWORD_SALT_KEY) ||
+            prefs.contains(PasswordKdf.METADATA_KEY) ||
+            prefs.getBoolean(MDK_READY_KEY, false)
+    }.getOrDefault(false)
 
     /**
      * Main app authentication success hook.

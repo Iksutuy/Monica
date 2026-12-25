@@ -4692,4 +4692,5 @@
     <string name="ime_bridge_pairing_key_label">客户端密钥指纹：%1$s</string>
     <string name="ime_bridge_pairing_revoke_button">撤销配对</string>
     <string name="ime_bridge_pairing_revoked_message">配对已撤销；旧会话将在下一次调用时失效。</string>
+    <string name="ime_bridge_pairing_server_label">服务器身份指纹：%1$s</string>
 </resources>

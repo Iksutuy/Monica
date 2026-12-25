@@ -376,4 +376,23 @@ class BridgeHandshakeTest {
         assertEquals(BridgePairingState.UNPAIRED, pairingStore.state(caller, clientKeys.publicKeyDer))
     }
 
+    @Test
+    fun confirmHandshakeRateLimitsUnknownHandshakeSignatureSpam() {
+        val bogus = ClientHandshake().apply {
+            this.handshakeId = "f".repeat(32)
+            this.serverNonce = ByteArray(MonicaBridgeContract.NONCE_BYTES)
+            this.serverIdentityPublicKey = serverKeys.publicKeyDer
+            this.clientSignature = ByteArray(0)
+            this.issuedAt = now
+        }
+        repeat(MonicaBridgeContract.MAX_SENSITIVE_CALLS_PER_WINDOW) {
+            val result = manager.confirmHandshake(caller, bogus)
+            assertTrue(result.envelope?.status != MonicaBridgeContract.STATUS_OK)
+            assertTrue(result.envelope?.status != MonicaBridgeContract.STATUS_RATE_LIMITED)
+        }
+        val limited = manager.confirmHandshake(caller, bogus)
+        assertEquals(MonicaBridgeContract.STATUS_RATE_LIMITED, limited.envelope?.status)
+        assertTrue(limited.envelope?.serverSignature != null && limited.envelope?.serverSignature?.isNotEmpty() == true)
+    }
+
 }

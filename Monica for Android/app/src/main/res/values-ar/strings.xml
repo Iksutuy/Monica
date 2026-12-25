@@ -4386,4 +4386,5 @@
     <string name="ime_bridge_pairing_key_label">بصمة مفتاح العميل: %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">إبطال</string>
     <string name="ime_bridge_pairing_revoked_message">تم إبطال الإقران؛ ستصبح الجلسات القديمة غير صالحة عند الاستدعاء التالي.</string>
+    <string name="ime_bridge_pairing_server_label">بصمة هوية الخادم: %1$s</string>
 </resources>

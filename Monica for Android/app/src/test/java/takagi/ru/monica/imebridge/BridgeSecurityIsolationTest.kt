@@ -60,6 +60,7 @@ class BridgeSecurityIsolationTest {
             "readBridgeMdkWithPassword",
             "readBridgeMdkWithBiometric",
             "hasBridgeVaultKeyMaterial",
+            "hasBridgeMasterPasswordMaterial",
         )) {
             val body = methodBody(source, name)
             assertTrue("$name must be non-empty", body.length > 20)
@@ -102,4 +103,29 @@ class BridgeSecurityIsolationTest {
             }
         }
     }
+    @Test
+    fun bridgeSpecificUnwrapAndValidateNeverLockSharedSessions() {
+        val prepared = File(appDir(), "src/main/java/takagi/ru/monica/security/PreparedSecureStore.kt").readText()
+        val unwrapBody = methodBody(prepared, "unwrapForBridge")
+        assertTrue(unwrapBody.contains("checkActive(lockSharedSessions = false)"))
+        for (token in listOf("SessionManager", "SecondarySessionManager", "clearRuntimeUnlockCache", "markLocked")) {
+            assertFalse("unwrapForBridge must not call $token", unwrapBody.contains(token))
+        }
+
+        val recovery = File(appDir(), "src/main/java/takagi/ru/monica/security/LocalVaultRecovery.kt").readText()
+        val validateBody = methodBody(recovery, "validateForBridge")
+        for (token in listOf(
+            "SessionManager",
+            "SecondarySessionManager",
+            "clearRuntimeUnlockCache",
+            "markLocked",
+            "refreshPreferenceCache",
+            "refreshSameCredentialMirror",
+        )) {
+            assertFalse("validateForBridge must not call $token", validateBody.contains(token))
+        }
+        assertTrue(validateBody.contains("checkMirror"))
+        assertTrue(validateBody.contains("unwrapForBridge"))
+    }
+
 }

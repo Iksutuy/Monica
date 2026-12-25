@@ -4695,4 +4695,5 @@ Signaturzertifikat SHA-256: %2$s</string>
     <string name="ime_bridge_pairing_key_label">Fingerabdruck des Client-Schlüssels: %1$s</string>
     <string name="ime_bridge_pairing_revoke_button">Widerrufen</string>
     <string name="ime_bridge_pairing_revoked_message">Kopplung widerrufen; alte Sitzungen werden beim nächsten Aufruf ungültig.</string>
+    <string name="ime_bridge_pairing_server_label">Server-Identitätsfingerabdruck: %1$s</string>
 </resources>
