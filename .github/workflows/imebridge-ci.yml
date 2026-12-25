@@ -255,15 +255,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK=$(find app/build/outputs/apk/imeBridge -type f -iname '*.apk' | head -1)
+          APK=$(find app/build/outputs/apk/imeBridge -type f -iname '*.apk' -print -quit)
           if [ -z "$APK" ]; then
-            APK=$(find app/build/outputs/apk -type f -iname '*.apk' | head -1)
+            APK=$(find app/build/outputs/apk -type f -iname '*.apk' -print -quit)
           fi
           test -n "$APK"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" > "$RUNNER_TEMP/apk-certs.txt"
-          CERT_SHA256=$(grep 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/apk-certs.txt" | awk '{print $NF}')
-          EXPECTED='D2:92:C7:1C:EA:0C:5C:72:8E:7C:F3:FC:21:80:2E:2D:68:52:E9:7F:FA:69:9F:07:74:9D:41:37:A9:5F:98:30'
+          CERT_SHA256=$(grep 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/apk-certs.txt" | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f')
+          EXPECTED='d292c71cea0c5c728e7cf3fc21802e2d6852e97ffa699f07749d4137a95f9830'
           echo "APK certificate SHA-256: $CERT_SHA256"
           test "$CERT_SHA256" = "$EXPECTED"
       - name: Upload signed APK artifact
