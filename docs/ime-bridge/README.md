@@ -1,6 +1,6 @@
 # IME 密码桥（Monica fork `feat/ime-bridge`）
 
-本目录记录 Monica Android fork 的独立 IME 密码桥实现、构建签名、数据迁移、许可证与未验证范围。
+本目录记录 Monica Android fork 的独立 IME 密码桥实现、构建签名、数据迁移、许可证与未验证范围。独立预发布（非官方）说明见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
 
 ## 状态与边界
 
@@ -76,7 +76,7 @@ cd "Monica for Android"
 
 - 真机/模拟器认证矩阵：API 26/28/30+、强生物、仅设备凭据、无安全锁屏、生物 MDK 窗口、Keystore 密钥丢失/重建、设备凭据回退；`MonicaImeBridgeServiceTest` 仪器测试未落地。
 - 真实本地库迁移：导出 → 卸载官方 → 安装 fork → 导入；未验证真实备份、旧数据保留与 Autofill 重选。
-- `assembleImeBridge` 云端/本地签名构建与最终 APK 证书 pin（Task 9 Fcitx 端）。
+- Fcitx 客户端集成与最终 APK 证书 pin；Monica 侧 `assembleImeBridge` 云端签名构建已完成，两 ABI APK 的签名证书 SHA-256 已在预发布前独立核对（见 [RELEASE_NOTES.md](RELEASE_NOTES.md)），但 CI 的证书校验步骤失败，且未做真机安装验收。
 - 设置页在真机上的已安装 IME 可见性/证书解析与配对撤销联动。
 - 全量 `assembleDebug`（含 Rust/JNI 目标 ABI）、lint、IME 回归测试结果以云端 CI 当前状态为准；本地不运行 Gradle。
 - 全部 locale 已补齐 54 条 `ime_bridge_*` 键；`values-b+lzh` 因既有古典中文测试要求与英文源串显式空格数完全一致，暂为英文结构回退，需人工补译。其他 locale 翻译为本次新增，建议发布前人工校对。
