@@ -12,6 +12,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import takagi.ru.monica.R
 
 /** I-6：无效 token/缺失启动方的 AuthActivity 不渲染任何 UI，并启用防截屏/防遮挡点击。 */
 @RunWith(RobolectricTestRunner::class)
@@ -56,4 +57,30 @@ class MonicaBridgeAuthActivityTest {
         )
         controller.destroy()
     }
+    @Test
+    fun api30PlusCancelMapsToErrorUiStateWithoutPasswordFallback() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), MonicaBridgeAuthActivity::class.java)
+            .setAction(MonicaBridgeContract.ACTION_AUTHORIZE)
+            .putExtra(MonicaBridgeContract.EXTRA_AUTH_TOKEN, "mib1.auth.invalid-token")
+        val controller = Robolectric.buildActivity(MonicaBridgeAuthActivity::class.java, intent).setup()
+        val activity = controller.get()
+        val decision = BridgeAuthPolicy.decide(
+            apiLevel = 30,
+            hasSecureLockScreen = true,
+            hasStrongBiometric = true,
+            hasMasterPassword = true,
+            hasVaultKey = true,
+        )
+        val authController = BridgeAuthController(30, decision)
+        assertEquals(BridgeAuthAction.LAUNCH_PLATFORM_AUTH, authController.begin())
+        val action = authController.onPlatformAuthError(userAborted = true)
+        assertEquals(BridgeAuthAction.SHOW_ERROR, action)
+
+        // 通过 Activity 的真实 applyAuthAction 映射验证 API30+ 取消 -> 错误 UI 状态（不进入密码回退）。
+        activity.applyAuthActionForTest(action, decision)
+        assertEquals(R.string.ime_bridge_auth_error_unavailable, activity.errorResForTest())
+        assertEquals(false, activity.passwordVisibleForTest())
+        controller.destroy()
+    }
+
 }

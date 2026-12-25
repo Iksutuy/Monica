@@ -18,7 +18,7 @@ import takagi.ru.monica.security.SecurityManager
 internal class AndroidBridgeVaultKeySource(context: Context) : BridgeVaultKeySource {
     private val appContext = context.applicationContext
     private val securityManager: SecurityManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        SecurityManager(appContext)
+        SecurityManager.createForBridge(appContext)
     }
 
     /** 校验主密码并返回独立 MDK 副本；失败映射为协议内部结果。 */

@@ -177,7 +177,10 @@ class BridgeHandshakeManager(
                 BridgeRateLimitKind.SENSITIVE,
             )
         ) {
-            return confirmResult(signConfirmError(MonicaBridgeContract.STATUS_RATE_LIMITED, caller, null))
+            // confirm 签名预算耗尽：返回未签名 RATE_LIMITED 信封，避免为限速拒绝继续签名
+            // 形成签名 DoS/签名 oracle。ConfirmResult 协议正常错误需签名；限速拒绝属于
+            // 服务级背压，客户端按不可验证通用失败退避（见 docs 残余风险说明）。
+            return confirmResult(unsignedConfirmRateLimited())
         }
         if (confirmation == null) {
             return confirmResult(
@@ -417,6 +420,20 @@ class BridgeHandshakeManager(
         this.status = status
         this.response = null
     }
+
+    /** 无签名 RATE_LIMITED 信封：仅用于 confirm 签名预算耗尽，不触达 identityManager.sign。 */
+    private fun unsignedConfirmRateLimited(): dev.monicabridge.api.SignedEnvelope =
+        dev.monicabridge.api.SignedEnvelope().apply {
+            this.status = MonicaBridgeContract.STATUS_RATE_LIMITED
+            this.requestId = ""
+            this.method = MonicaBridgeContract.METHOD_CONFIRM_HANDSHAKE
+            this.sessionId = ""
+            this.scopeMask = 0
+            this.clientNonce = ByteArray(0)
+            this.responseNonce = ByteArray(0)
+            this.issuedAt = 0L
+            this.serverSignature = ByteArray(0)
+        }
 
     /** 将信封包装为 ConfirmResult。 */
     private fun confirmResult(envelope: dev.monicabridge.api.SignedEnvelope): ConfirmResult =

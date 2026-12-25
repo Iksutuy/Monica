@@ -2,7 +2,9 @@ package takagi.ru.monica.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Looper
 import android.util.JsonReader
+import androidx.security.crypto.MasterKey
 import java.io.File
 import java.io.StringReader
 import java.util.UUID
@@ -71,6 +73,48 @@ internal object PreparedSecureStore {
         check(before == selector(directory)) { "Secure storage changed while opening" }
         val raw = opened.rawPreferences
         return opened.copy(preferences = CheckedPreferences(opened.preferences, directory, before, raw))
+    }
+
+    /**
+     * bridge 进程专用只读 open（I-10）：不调用 refreshPreferenceCache / 普通 validate，
+     * 因此失效路径不会触发 SessionManager/SecondarySessionManager.markLocked 或清理主应用
+     * 运行时解锁缓存；不写入 PreparedSecureStore.accepted 主应用缓存。
+     *
+     * 密码恢复 store（PASSWORD_RECOVERY_ACTIVE）明确 fail-closed，由主进程恢复流程处理。
+     */
+    internal fun openForBridge(context: Context): SecurePreferencesStore.Opened {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            throw SecureStorageUnavailableException(SecurePreferencesStore.MONICA, "SECURE_STORAGE_NOT_READY")
+        }
+        val recovery = LocalVaultRecovery(context)
+        if (recovery.usesPasswordStore()) {
+            throw SecureStorageUnavailableException(
+                SecurePreferencesStore.MONICA,
+                "PASSWORD_RECOVERY_ACTIVE_BRIDGE_UNSUPPORTED",
+            )
+        }
+        val selected = recovery.selection()
+        val active = recovery.activeStore()
+        val opened = SecurePreferencesStore.openRaw(
+            context,
+            active?.first ?: SecurePreferencesStore.MONICA,
+            active?.second ?: MasterKey.DEFAULT_MASTER_KEY_ALIAS,
+        )
+        return try {
+            check(recovery.selection() == selected) { "Secure storage changed while opening" }
+            val wrapped = recovery.wrap(opened.preferences)
+            recovery.validateForBridge(wrapped)
+            opened.copy(preferences = wrapped)
+        } catch (error: SecureStorageUnavailableException) {
+            throw error
+        } catch (error: Exception) {
+            throw SecureStorageUnavailableException(
+                SecurePreferencesStore.MONICA,
+                "RECOVERY_VALIDATION_FAILED",
+                error,
+                SecureStoragePhase.RECOVERY_VALIDATION,
+            )
+        }
     }
 
     fun accept(context: Context, opened: SecurePreferencesStore.Opened) {

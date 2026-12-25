@@ -185,6 +185,11 @@ class SecurityManager private constructor(
     
     companion object {
         internal fun openFresh(context: Context) = SecurityManager(context, PreparedSecureStore.fresh(context))
+
+        /** bridge 进程只读构造：不触发 SessionManager/SecondarySessionManager 副作用。 */
+        internal fun createForBridge(context: Context): SecurityManager {
+            return SecurityManager(context, PreparedSecureStore.openForBridge(context))
+        }
         internal fun fromPrepared(context: Context, store: SecurePreferencesStore.Opened): SecurityManager {
             PreparedSecureStore.unwrap(store.preferences)
             return SecurityManager(context, store)

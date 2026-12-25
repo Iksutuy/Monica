@@ -123,4 +123,13 @@ class BridgeAuthControllerTest {
         assertFalse(controller.canSubmitPassword())
         assertFalse(controller.canFinalize(true, false, false))
     }
+    @Test
+    fun api30PlusUserCancellationMapsToErrorActionAndNoPasswordFallback() {
+        val controller = BridgeAuthController(30, decision(30, strong = true))
+        assertEquals(BridgeAuthAction.LAUNCH_PLATFORM_AUTH, controller.begin())
+        assertEquals(BridgeAuthAction.SHOW_ERROR, controller.onPlatformAuthError(userAborted = true))
+        assertFalse(controller.canSubmitPassword())
+        assertFalse(controller.canFinalize(isForeground = true, isFinishing = false, isDestroyed = false))
+    }
+
 }

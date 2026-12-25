@@ -377,20 +377,42 @@ class BridgeHandshakeTest {
     }
 
     @Test
-    fun confirmHandshakeRateLimitsUnknownHandshakeSignatureSpam() {
+    fun confirmHandshakeRateLimitsUnknownHandshakeSignatureSpamWithoutSigningOverLimit() {
+        var signCalls = 0
+        val countingIdentity = BridgeIdentityManager(object : BridgeIdentityKeyStore {
+            override fun loadOrCreate(): BridgeIdentityKeyHandle = object : BridgeIdentityKeyHandle {
+                override val publicKeyDer: ByteArray = serverKeys.publicKeyDer.copyOf()
+                override fun sign(data: ByteArray): ByteArray {
+                    signCalls++
+                    return serverKeys.sign(data)
+                }
+            }
+        })
+        val countingManager = BridgeHandshakeManager(
+            identityManager = countingIdentity,
+            serverIdentity = serverIdentity,
+            pairingStore = pairingStore,
+            nowMs = { now },
+        )
         val bogus = ClientHandshake().apply {
             this.handshakeId = "f".repeat(32)
             this.clientSignature = ByteArray(0)
             this.issuedAt = now
         }
         repeat(MonicaBridgeContract.MAX_SENSITIVE_CALLS_PER_WINDOW) {
-            val result = manager.confirmHandshake(caller, bogus)
+            val result = countingManager.confirmHandshake(caller, bogus)
             assertTrue(result.envelope?.status != MonicaBridgeContract.STATUS_OK)
             assertTrue(result.envelope?.status != MonicaBridgeContract.STATUS_RATE_LIMITED)
         }
-        val limited = manager.confirmHandshake(caller, bogus)
+        val signedBudget = signCalls
+        assertTrue(signedBudget > 0)
+        val limited = countingManager.confirmHandshake(caller, bogus)
         assertEquals(MonicaBridgeContract.STATUS_RATE_LIMITED, limited.envelope?.status)
-        assertTrue(limited.envelope?.serverSignature != null && limited.envelope?.serverSignature?.isNotEmpty() == true)
+        assertTrue("限速拒绝不得再触发签名", signCalls == signedBudget)
+        assertTrue(
+            "限速拒绝信封必须为空签名（服务级背压）",
+            limited.envelope?.serverSignature?.isEmpty() == true,
+        )
     }
 
 }

@@ -7,7 +7,7 @@
 - 基线：`V1.0.335-26121712-02`（`284bb68`），分支 `feat/ime-bridge`。
 - 协议契约：`libs/monica-bridge-api` git submodule 固定在 `8caa6f4382d389f0bd783581818b72c404085087`（MIT）。未复制或修改协议仓库；AIDL 与 `BridgeCanonicalizer` 以固定源码依赖编译。
 - v1 仅支持 Monica 本地密码库（Room 本地投影）；KeePass/MDBX/Bitwarden 等外部来源延期，不返回假数据。
-- 进程隔离：`MonicaImeBridgeService`、`MonicaBridgeAuthActivity` 运行在独立 `android:process=":bridge"`；拥有独立 `BridgeVaultSession`、`BridgePasswordIndex`、`BridgeCredentialRepository` 与 bridge 自有 MDK 副本。不调用 `ImePasswordIndex`/`ImeVaultSourceCache`/`SessionManager`/`SecondarySessionManager`/`processCachedMdk`/`canAccessVaultNowStrict`。SecurityManager 的 bridge 只读接口使用 `PreparedSecureStore.unwrapForBridge` 与 `LocalVaultRecovery.validateForBridge`，在存储失效时只抛异常，不触发 `SessionManager.markLocked`/`SecondarySessionManager.markLocked` 或清理主应用运行时缓存。
+- 进程隔离：`MonicaImeBridgeService`、`MonicaBridgeAuthActivity` 运行在独立 `android:process=":bridge"`；拥有独立 `BridgeVaultSession`、`BridgePasswordIndex`、`BridgeCredentialRepository` 与 bridge 自有 MDK 副本。不调用 `ImePasswordIndex`/`ImeVaultSourceCache`/`SessionManager`/`SecondarySessionManager`/`processCachedMdk`/`canAccessVaultNowStrict`。SecurityManager 的 bridge 只读构造/读取路径为 `SecurityManager.createForBridge` → `PreparedSecureStore.openForBridge`（`openRaw` + `validateForBridge`）与 `unwrapForBridge`；在存储失效时只抛异常，不触发 `SessionManager.markLocked`/`SecondarySessionManager.markLocked` 或清理主应用运行时缓存。普通主进程 `SecurityManager(context)` 的存储失效路径仍会调用会话 markLocked（主应用预期行为），bridge 代码不得使用该构造。
 - 验证声明：实现与 JVM 单元测试由 GitHub Actions 云端执行；本仓库不接受未经设备验证的“真机通过”声明。详见下文“未验证范围”。
 
 ## 认证矩阵
@@ -30,12 +30,12 @@
 - **I-2 / C-2**：AuthActivity `onStop`/`onDestroy` 取消异步工作；`BridgeAuthLease` 在 `publishResult(true)` 时记录授权成功，成功 finish 后后台/销毁不再锁定 vault（保留至 60s TTL、closeAuthorization、屏幕关闭、allowlist/配对撤销/服务解绑），失败/取消/未授权后台才锁定；后台禁止 `finalizeApproval`/`publishResult`；`onAuthenticationSucceeded` 后必须处于前台。`BridgeAuthLeaseTest` 用真实 `BridgeVaultSession` 验证成功后台仍可搜索/取密码、取消即锁、显式关闭/屏幕关闭可锁。
 - **I-3**：`getEntrySecret` 读取后、签名返回前复核 allowlist、session、配对与 `BridgeVaultSession` generation；任一项并发失效则丢弃明文并返回拒绝。
 - **I-4**：设置页展示 server 身份指纹、已配对客户端（包名/证书/密钥指纹）并支持撤销；allowlist 移除联动撤销对应配对；关闭 bridge 清除全部配对；bridge 进程在 pairing 失效时撤销该调用方会话。配对文件由 `:bridge` 与主进程设置页共享，采用原子替换（最后写入者胜出，无跨进程互斥锁）；服务端每次敏感调用重新读取配对状态，allowlist/配置变更撤销全部会话，AuthActivity 仅在 token/白名单校验后确认配对。
-- **I-5**：握手 begin/confirm 均按调用方速率限制（未知 handshakeId 不能无限触发签名）、clientNonce 一次性去重、confirmed 上限；`closeAuthorization` 速率限制；AuthActivity token 启动限速；confirm 签名失败不改动状态/配对；屏幕关闭 receiver 注册失败 fail-closed。
-- **I-6**：认证/生命周期纯控制器由 JVM 测试覆盖；`BridgeAuthLeaseTest` 覆盖成功/取消 vault 租约；Robolectric `MonicaBridgeAuthActivityTest` 覆盖无效/缺失启动方不渲染 UI、FLAG_SECURE、防遮挡触摸；完整 Activity 平台认证成功路径与 Service 仪器测试仍缺设备，见下文。
+- **I-5**：握手 begin/confirm 均按调用方速率限制；clientNonce 一次性去重、confirmed 上限；`closeAuthorization` 速率限制；AuthActivity token 启动限速；confirm 签名失败不改动状态/配对；屏幕关闭 receiver 注册失败 fail-closed。**confirm 签名预算**：每调用方窗口内最多 `MAX_SENSITIVE_CALLS_PER_WINDOW` 次签名响应（含未知 handshakeId 的签名错误）；预算耗尽后返回 **未签名** `RATE_LIMITED` 信封（服务级背压，不触达 `identityManager.sign`），避免为限速拒绝继续签名形成签名 DoS。这是对 `ConfirmResult` “错误必须签名”协议的明确限速例外：客户端按不可验证通用失败退避，正常/可解析错误仍带签名。`BridgeHandshakeTest` 用计数 identity 断言超限后签名次数不增加且签名为空。
+- **I-6**：`BridgeAuthControllerTest` 覆盖 API30+ 取消/错误/异常 → `SHOW_ERROR`、永不回退主密码、后台重置；`BridgeAuthLeaseTest` 用真实 `BridgeVaultSession` 覆盖成功 finish 后台仍可搜索/取 secret、取消即锁、TTL/显式锁；`BridgeControlledRuntimeTest`（受控 runtime，无设备）覆盖过期/已消费 token、错误调用方/未配对拒绝、成功 finish→onStop/onDestroy 后 vault 搜索/取 secret、token 启动限速；Robolectric `MonicaBridgeAuthActivityTest` 覆盖无效/缺失启动方不渲染 UI、FLAG_SECURE、防遮挡触摸、API30+ 取消映射到错误 UI 状态且不显示密码输入。**仍未运行**：真机/仪器 `MonicaImeBridgeServiceTest`、BiometricPrompt/Keystore 真机认证成功路径；不宣称已通过真机验收。
 - **I-7**：CI 增加 `assembleDebug`、`compileImeBridgeKotlin`、lint、IME 回归与 `libs/**` 路径触发（见 `.github/workflows/imebridge-ci.yml`）。
 - **I-8**：本文件覆盖迁移、签名、GPL/MIT/fork 说明与未验证声明。
 - **I-9**：设置入口使用共享 `Setting` 定义并自动进入设置搜索；全部语言字符串补齐（见 `values*/strings.xml`）。
-- **I-10**：`BridgeSecurityIsolationTest` 校验 `SecurityManager` bridge 只读接口不触碰共享会话/process MDK、`unwrapForBridge`/`validateForBridge` 不调用 `SessionManager.markLocked`/`SecondarySessionManager.markLocked`/`refreshPreferenceCache`，本地 DAO 元数据投影不 SELECT password，bridge MDK API 仅 bridge 包引用。
+- **I-10**：`BridgeSecurityIsolationTest` 校验 `SecurityManager` bridge 只读接口不触碰共享会话/process MDK、`unwrapForBridge`/`validateForBridge`/`openForBridge`/`createForBridge` 不调用 `SessionManager.markLocked`/`SecondarySessionManager.markLocked`/`clearRuntimeUnlockCache`/`refreshPreferenceCache`，`AndroidBridgeVaultKeySource` 只使用 `createForBridge`，本地 DAO 元数据投影不 SELECT password，bridge MDK API 仅 bridge 包引用。
 
 ## 构建与专用签名
 

@@ -112,6 +112,34 @@ class BridgeSecurityIsolationTest {
             assertFalse("unwrapForBridge must not call $token", unwrapBody.contains(token))
         }
 
+        val openBody = methodBody(prepared, "openForBridge")
+        for (token in listOf(
+            "SessionManager",
+            "SecondarySessionManager",
+            "clearRuntimeUnlockCache",
+            "markLocked",
+            "refreshPreferenceCache",
+            "validate(",
+        )) {
+            assertFalse("openForBridge must not call $token", openBody.contains(token))
+        }
+        assertTrue(openBody.contains("validateForBridge"))
+        assertTrue(openBody.contains("openRaw"))
+
+        val securityManager = File(appDir(), "src/main/java/takagi/ru/monica/security/SecurityManager.kt").readText()
+        val factoryBody = methodBody(securityManager, "createForBridge")
+        for (token in listOf("SessionManager", "SecondarySessionManager", "clearRuntimeUnlockCache", "markLocked")) {
+            assertFalse("createForBridge must not call $token", factoryBody.contains(token))
+        }
+        assertTrue(factoryBody.contains("openForBridge"))
+
+        val bridgeSource = File(
+            appDir(),
+            "src/main/java/takagi/ru/monica/imebridge/AndroidBridgeVaultKeySource.kt",
+        ).readText()
+        assertTrue(bridgeSource.contains("SecurityManager.createForBridge("))
+        assertFalse("bridge source must not use plain SecurityManager(context)", bridgeSource.contains("SecurityManager(appContext)"))
+
         val recovery = File(appDir(), "src/main/java/takagi/ru/monica/security/LocalVaultRecovery.kt").readText()
         val validateBody = methodBody(recovery, "validateForBridge")
         for (token in listOf(
