@@ -380,8 +380,6 @@ class BridgeHandshakeTest {
     fun confirmHandshakeRateLimitsUnknownHandshakeSignatureSpam() {
         val bogus = ClientHandshake().apply {
             this.handshakeId = "f".repeat(32)
-            this.serverNonce = ByteArray(MonicaBridgeContract.NONCE_BYTES)
-            this.serverIdentityPublicKey = serverKeys.publicKeyDer
             this.clientSignature = ByteArray(0)
             this.issuedAt = now
         }

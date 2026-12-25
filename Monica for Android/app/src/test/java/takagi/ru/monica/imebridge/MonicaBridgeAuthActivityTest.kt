@@ -2,6 +2,7 @@ package takagi.ru.monica.imebridge
 
 import android.content.Intent
 import android.view.ViewGroup
+import dev.monicabridge.api.MonicaBridgeContract
 import android.view.WindowManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
