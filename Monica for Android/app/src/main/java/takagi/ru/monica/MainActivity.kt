@@ -1,6 +1,5 @@
 package takagi.ru.monica
 
-import android.annotation.SuppressLint
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
@@ -674,8 +673,6 @@ class MainActivity : BaseMonicaActivity() {
     }
 }
 
-@SuppressLint("UnrememberedGetBackStackEntry")
-// getBackStackEntry 受 remember(currentRoute, navController) 保护；lint 规则无法看穿内部 try/catch。
 @Composable
 fun MonicaApp(
     repository: PasswordRepository,
@@ -1351,7 +1348,9 @@ fun MonicaContent(
         if (settingsLoaded && isAuthenticated && !shouldRequireAuthentication && !isOnAuthRoute) {
             takagi.ru.monica.bitwarden.ui.LoginRequestPrompt(autoOpen = currentRoute != "bitwarden/account/{vaultId}")
             if (settings.bottomNavVisibility.steam) {
-                val mainEntry = remember(currentRoute, navController) {
+                // Navigation Compose lint 要求 getBackStackEntry 的 remember 以 NavBackStackEntry
+                // 为 key，否则返回栈变化时不会重新读取；这里使用当前 back stack entry 作为 key。
+                val mainEntry = remember(navBackStackEntry) {
                     try {
                         navController.getBackStackEntry(Screen.Main.routePattern)
                     } catch (_: IllegalArgumentException) {
