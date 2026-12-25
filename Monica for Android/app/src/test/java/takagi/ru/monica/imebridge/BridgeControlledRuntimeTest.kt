@@ -58,6 +58,7 @@ class BridgeControlledRuntimeTest {
             clientNonce = ByteArray(MonicaBridgeContract.NONCE_BYTES) { 0x41 }
             clientIdentityPublicKey = clientKeys.publicKeyDer
             this.issuedAt = now
+            this.clientId = "fcitx-test-install"
         }
         val response = handshakeManager.beginHandshake(caller, request).response
         assertNotNull(response)
