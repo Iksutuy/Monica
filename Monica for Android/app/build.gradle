@@ -307,6 +307,12 @@ apply from: rootProject.file('gradle/monica-rust-jni.gradle')
 apply from: rootProject.file('gradle/verify-platform-xml.gradle')
 
 kotlin {
+    // CI lint 作业：Gradle/lint 运行在 JDK 21（AGP 9.3.1 lint 需要 java.util.List.removeLast），
+    // 而 Kotlin 2.4.21 在 JDK 21 编译现有 autofill 代码会触发后端 ICE；通过 JDK 17 toolchain
+    // 让 Kotlin 编译固定运行在 JDK 17，lint 仍在 JDK 21 运行。仅在该属性开启时生效。
+    if (project.findProperty('imeBridgeLintJdk21')?.toString() == 'true') {
+        jvmToolchain(17)
+    }
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
     }
