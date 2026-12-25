@@ -386,7 +386,7 @@ internal class LocalVaultRecovery(private val context: Context) {
      * 任何不一致均 fail-closed 抛异常，不写入 enrollment envelope。
      */
     internal fun validateForBridge(prefs: SharedPreferences) = locked {
-        val selectorAtStart = selector(directory)
+        val selectionAtStart = selection()
         PreparedSecureStore.unwrapForBridge(prefs)
         val doc = currentEnvelope() ?: return@locked
         checkMirror(prefs, doc)
@@ -394,7 +394,7 @@ internal class LocalVaultRecovery(private val context: Context) {
         if (fingerprint(prefs.all, doc.getInt("version")) != doc.getString("credentials")) {
             throw SecureStorageUnavailableException(SecurePreferencesStore.MONICA, "RECOVERY_CREDENTIALS_CHANGED")
         }
-        check(selector(directory) == selectorAtStart) {
+        check(selection() == selectionAtStart) {
             "Secure preference store changed; reopen required"
         }
     }
