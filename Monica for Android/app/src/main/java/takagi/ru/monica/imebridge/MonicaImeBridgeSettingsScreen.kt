@@ -37,8 +37,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +52,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.io.File
+import java.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import takagi.ru.monica.R
 
 /**
@@ -71,6 +78,23 @@ private data class AllowlistCandidate(
     val packageName: String,
     val certSha256Hex: String,
 )
+
+private fun pairingStorage(context: Context): BridgePairingFileStorage =
+    BridgePairingFileStorage(File(context.filesDir, "imebridge/pairing.properties"))
+
+private fun pairingCallerKey(packageName: String, certSha256Hex: String): String =
+    packageName + "|" + certSha256Hex
+
+private fun decodePairingCallerKey(callerKey: String): Pair<String, String>? {
+    val separator = callerKey.lastIndexOf('|')
+    if (separator <= 0 || separator >= callerKey.length - 1) return null
+    return callerKey.substring(0, separator) to callerKey.substring(separator + 1)
+}
+
+private fun pairingPublicKeyFingerprint(publicKeyBase64: String): String =
+    runCatching {
+        BridgeCryptoUtils.hex(BridgeCryptoUtils.sha256(Base64.getDecoder().decode(publicKeyBase64)))
+    }.getOrDefault("")
 
 /**
  * 设置页入口卡片（由既有设置页安全分区调用）。
@@ -130,17 +154,26 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
             AndroidBridgeCallerResolver(context),
         )
     }
+    val storage = remember { pairingStorage(context) }
+    val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf(allowlist.isEnabled()) }
     var entries by remember { mutableStateOf(allowlist.entries()) }
+    var pairedEntries by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var pairingRefresh by remember { mutableIntStateOf(0) }
     var installedImes by remember { mutableStateOf(loadInstalledImes(context)) }
     var manualPackage by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var confirmCandidate by remember { mutableStateOf<AllowlistCandidate?>(null) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    LaunchedEffect(pairingRefresh) {
+        pairedEntries = withContext(Dispatchers.IO) { storage.listPaired() }
+    }
+
     val refresh: () -> Unit = {
         enabled = allowlist.isEnabled()
         entries = allowlist.entries()
+        pairingRefresh++
     }
 
     val deviceAuthLauncher = rememberLauncherForActivityResult(
@@ -218,12 +251,20 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                                 onCheckedChange = { checked ->
                                     if (checked) {
                                         requireDeviceAuth {
-                                            allowlist.setEnabled(true)
-                                            refresh()
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) { allowlist.setEnabled(true) }
+                                                refresh()
+                                            }
                                         }
                                     } else {
-                                        allowlist.setEnabled(false)
-                                        refresh()
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                allowlist.setEnabled(false)
+                                                // bridge 关闭时撤销全部配对，重新启用需重新配对。
+                                                storage.clear()
+                                            }
+                                            refresh()
+                                        }
                                     }
                                 },
                             )
@@ -263,16 +304,83 @@ fun MonicaImeBridgeSettingsScreen(onBack: () -> Unit) {
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        allowlist.removeEntry(entry.packageName)
-                                        refresh()
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.ime_bridge_removed_message),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                allowlist.removeEntry(entry.packageName)
+                                                // allowlist 移除联动撤销该调用方配对与 provisional 记录。
+                                                storage.removeCaller(
+                                                    pairingCallerKey(entry.packageName, entry.certSha256Hex),
+                                                )
+                                            }
+                                            refresh()
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.ime_bridge_removed_message),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
                                     },
                                 ) {
                                     Text(stringResource(R.string.ime_bridge_allowlist_remove_button))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.ime_bridge_pairing_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (pairedEntries.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.ime_bridge_pairing_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    pairedEntries.forEach { (callerKey, publicKeyBase64) ->
+                        val decoded = decodePairingCallerKey(callerKey)
+                        val fingerprint = pairingPublicKeyFingerprint(publicKeyBase64)
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = decoded?.first ?: callerKey,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    decoded?.second?.let { cert ->
+                                        Text(
+                                            text = stringResource(R.string.ime_bridge_certificate_label, cert),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (fingerprint.isNotEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.ime_bridge_pairing_key_label, fingerprint),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { storage.removeCaller(callerKey) }
+                                            pairingRefresh++
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.ime_bridge_pairing_revoked_message),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.ime_bridge_pairing_revoke_button))
                                 }
                             }
                         }

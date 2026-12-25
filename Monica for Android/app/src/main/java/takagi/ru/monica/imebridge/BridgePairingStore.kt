@@ -65,6 +65,42 @@ class BridgePairingFileStorage(private val file: File) {
     fun writeServerIdentityFingerprint(fingerprintHex: String) =
         writeValue(KEY_SERVER_IDENTITY, fingerprintHex)
 
+    /** 列出全部已配对客户端（callerKey -> base64 公钥），用于设置页查看/撤销。 */
+    fun listPaired(): Map<String, String> = synchronized(lock) {
+        val properties = loadAll()
+        val result = LinkedHashMap<String, String>()
+        properties.stringPropertyNames()
+            .filter { it.startsWith(PAIRED_PREFIX) }
+            .forEach { key ->
+                val value = properties.getProperty(key)
+                if (!value.isNullOrBlank()) result[key.removePrefix(PAIRED_PREFIX)] = value
+            }
+        result
+    }
+
+    /** 列出全部 provisional（待确认）客户端（callerKey -> base64 公钥）。 */
+    fun listPending(): Map<String, String> = synchronized(lock) {
+        val properties = loadAll()
+        val result = LinkedHashMap<String, String>()
+        properties.stringPropertyNames()
+            .filter { it.startsWith(PENDING_PREFIX) }
+            .forEach { key ->
+                val value = properties.getProperty(key)
+                if (!value.isNullOrBlank()) result[key.removePrefix(PENDING_PREFIX)] = value
+            }
+        result
+    }
+
+    /** 原子移除指定调用方的已配对与 provisional 记录（设置页撤销/allowlist 联动）。 */
+    fun removeCaller(callerKey: String) {
+        synchronized(lock) {
+            val properties = loadAll()
+            val removed = properties.remove(PAIRED_PREFIX + callerKey) != null
+            val removedPending = properties.remove(PENDING_PREFIX + callerKey) != null
+            if (removed || removedPending) saveAll(properties)
+        }
+    }
+
     /** 清除全部配对与 server 指纹记录。 */
     fun clear() {
         synchronized(lock) {

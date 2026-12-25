@@ -127,7 +127,10 @@ class BridgeAllowlistTest {
     fun signerSetPolicyRejectsEmptyAndMultipleSigners() {
         val single = BridgeSignerSetPolicy.resolve(listOf(certBytes))
         assertTrue(single is BridgeSignerResolution.Exact)
-        assertEquals(certHex, BridgeCryptoUtils.hex((single as BridgeSignerResolution.Exact).certificateSha256))
+        assertEquals(
+            BridgeCryptoUtils.hex(BridgeCryptoUtils.sha256(certBytes)),
+            BridgeCryptoUtils.hex((single as BridgeSignerResolution.Exact).certificateSha256),
+        )
 
         assertEquals(BridgeSignerResolution.Missing, BridgeSignerSetPolicy.resolve(emptyList()))
         assertEquals(BridgeSignerResolution.Missing, BridgeSignerSetPolicy.resolve(listOf(null)))

@@ -33,8 +33,8 @@ enum class BridgeAuthenticator {
  * @property allowed 是否允许继续独立认证；false 时 [blockReason] 非空。
  * @property platformAuthRequired AuthActivity 是否必须先完成平台认证（生物/设备凭据）。
  * @property allowedAuthenticators 平台认证可接受的认证器集合（仅 [platformAuthRequired] 为 true 时非空）。
- * @property masterPasswordAllowed 主密码是否可用于解锁 vault key（API 26–29 可作主认证；
- *   API 30+ 仍需先完成平台认证）。
+ * @property masterPasswordAllowed 主密码是否可用于解锁 vault key；仅 API 26–29 允许，
+ *   API 30+ 强制平台认证（强生物/设备凭据）且不提供主密码回退。
  * @property blockReason 阻断原因；允许时为 null。
  */
 data class BridgeAuthDecision(
@@ -52,9 +52,9 @@ data class BridgeAuthDecision(
  * - AuthActivity 绝不检查 Monica 主应用/IME 的解锁状态来放行，也不使用
  *   `canAccessVaultNowStrict`/广播自动通过；必须执行本策略判定的独立认证。
  * - 无安全锁屏、无可用认证或 vault 未受主密码保护时，bridge 不可用（fail-closed）。
- * - API 30+：至少支持强生物或设备凭据（平台 `BiometricPrompt`）；仅设备凭据时仍可进入
- *   vault key 解锁步骤（主密码或生物绑定密钥）。
- * - API 26–29：强生物或 Monica 主密码；无强生物时主密码是唯一可用认证。
+ * - API 30+：必须完成平台认证（强生物或设备凭据）；取消/错误/异常后不得显示主密码输入，
+ *   平台认证成功后只读取生物/Keystore 包装的 MDK，不提供主密码回退。
+ * - API 26–29：强生物或 Monica 主密码；无强生物时主密码是唯一可用认证，强生物失败可回退主密码。
  *
  * 纯函数、无状态、线程安全。
  */
@@ -116,7 +116,7 @@ object BridgeAuthPolicy {
                 allowed = true,
                 platformAuthRequired = true,
                 allowedAuthenticators = authenticators,
-                masterPasswordAllowed = true,
+                masterPasswordAllowed = false,
                 blockReason = null,
             )
         }

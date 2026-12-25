@@ -48,6 +48,8 @@ data class BridgeConfirmedHandshake(
  * @param randomBytes 随机 id/nonce 生成器。
  * @param maxPending 待确认握手上限（防止内存滥用）。
  */
+private const val MAX_SEEN_CLIENT_NONCES = 2048
+
 class BridgeHandshakeManager(
     private val identityManager: BridgeIdentityManager,
     private val serverIdentity: BridgeServerIdentity,
@@ -55,6 +57,8 @@ class BridgeHandshakeManager(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val randomBytes: (Int) -> ByteArray = { BridgeCryptoUtils.randomBytes(it) },
     private val maxPending: Int = 64,
+    private val maxConfirmed: Int = 128,
+    private val rateLimiter: BridgeRateLimiter = BridgeRateLimiter(nowMs = nowMs),
 ) {
     private data class PendingHandshake(
         val caller: BridgeCallerIdentity,
@@ -84,6 +88,14 @@ class BridgeHandshakeManager(
      */
     fun beginHandshake(caller: BridgeCallerIdentity, request: HandshakeRequest?): HandshakeResult {
         if (request == null) return handshakeError(MonicaBridgeContract.STATUS_DENIED)
+        if (!rateLimiter.tryAcquire(
+                handshakeCallerKey(caller),
+                null,
+                BridgeRateLimitKind.SENSITIVE,
+            )
+        ) {
+            return handshakeError(MonicaBridgeContract.STATUS_RATE_LIMITED)
+        }
         if (!MonicaBridgeContract.isSupportedProtocolVersion(request.protocolVersion)) {
             return handshakeError(MonicaBridgeContract.STATUS_UNSUPPORTED_VERSION)
         }
@@ -107,8 +119,21 @@ class BridgeHandshakeManager(
         val serverNonce = randomBytes(MonicaBridgeContract.NONCE_BYTES)
         synchronized(lock) {
             pruneLocked(now)
+            val nonceKey = handshakeCallerKey(caller) + "|" + BridgeCryptoUtils.hex(clientNonce)
+            if (seenClientNonces.containsKey(nonceKey)) {
+                return handshakeError(MonicaBridgeContract.STATUS_REPLAY)
+            }
             if (pending.size >= maxPending) {
                 return handshakeError(MonicaBridgeContract.STATUS_RATE_LIMITED)
+            }
+            // 只有通过全部校验且进入 pending 的请求才消耗 clientNonce（一次性）。
+            seenClientNonces[nonceKey] = now + MonicaBridgeContract.HANDSHAKE_TTL_MS
+            if (seenClientNonces.size > MAX_SEEN_CLIENT_NONCES) {
+                val oldest = seenClientNonces.entries.iterator()
+                if (oldest.hasNext()) {
+                    oldest.next()
+                    oldest.remove()
+                }
             }
             val handshakeId = generateUniqueIdLocked()
             val issuedAt = now
@@ -211,17 +236,7 @@ class BridgeHandshakeManager(
                     signConfirmError(MonicaBridgeContract.STATUS_INVALID_SIGNATURE, caller, pendingHandshake)
                 )
             }
-            // 握手一次性：从待确认表移除并登记为已确认（请求授权时仍需校验未过期）。
-            pending.remove(handshakeId)
-            confirmed[handshakeId] = ConfirmedHandshake(
-                caller = caller,
-                request = pendingHandshake.request,
-                response = pendingHandshake.response,
-                clientPublicKeyDer = clientPublicKey.copyOf(),
-                expiresAtMs = pendingHandshake.expiresAtMs,
-            )
-            // 首次/公钥变化只登记 provisional；PAIRED 只有授权页用户确认后才写入。
-            runCatching { pairingStore.observe(caller, clientPublicKey) }
+            // 先签名并确认服务端签名非空；签名失败不改动 pending/confirmed/配对，fail-closed。
             val envelope = BridgeSignedResponses.sign(
                 status = MonicaBridgeContract.STATUS_OK,
                 method = MonicaBridgeContract.METHOD_CONFIRM_HANDSHAKE,
@@ -233,6 +248,28 @@ class BridgeHandshakeManager(
                 identityManager = identityManager,
                 nowMs = nowMs,
                 randomBytes = randomBytes,
+            )
+            val serverSignature = envelope.serverSignature
+            if (serverSignature == null || serverSignature.isEmpty()) {
+                return confirmResult(signConfirmError(MonicaBridgeContract.STATUS_DENIED, caller, pendingHandshake))
+            }
+            // 首次/公钥变化只登记 provisional；PAIRED 只有授权页用户确认后才写入。
+            val observed = runCatching { pairingStore.observe(caller, clientPublicKey) }
+            if (observed.isFailure) {
+                return confirmResult(signConfirmError(MonicaBridgeContract.STATUS_DENIED, caller, pendingHandshake))
+            }
+            // 握手一次性：从待确认表移除并登记为已确认（请求授权时仍需校验未过期）。
+            pending.remove(handshakeId)
+            while (confirmed.size >= maxConfirmed) {
+                val oldest = confirmed.entries.minByOrNull { it.value.expiresAtMs } ?: break
+                confirmed.remove(oldest.key)
+            }
+            confirmed[handshakeId] = ConfirmedHandshake(
+                caller = caller,
+                request = pendingHandshake.request,
+                response = pendingHandshake.response,
+                clientPublicKeyDer = clientPublicKey.copyOf(),
+                expiresAtMs = pendingHandshake.expiresAtMs,
             )
             return confirmResult(envelope)
         }
@@ -297,7 +334,12 @@ class BridgeHandshakeManager(
             pending.entries.removeIf { it.value.expiresAtMs <= now }
         }
         confirmed.entries.removeIf { it.value.expiresAtMs <= now }
+        seenClientNonces.entries.removeIf { it.value <= now }
     }
+
+    /** 握手限速/去重使用的调用方键（UID + 包名 + 证书摘要）。 */
+    private fun handshakeCallerKey(caller: BridgeCallerIdentity): String =
+        caller.uid.toString() + "|" + caller.packageName + "|" + BridgeCryptoUtils.hex(caller.certificateSha256)
 
     /** 生成未占用的 32 位小写十六进制 handshakeId。 */
     private fun generateUniqueIdLocked(): String {

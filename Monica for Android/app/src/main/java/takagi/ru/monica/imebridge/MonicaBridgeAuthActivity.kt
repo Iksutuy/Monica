@@ -50,10 +50,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.monicabridge.api.BridgeCallerIdentity
 import dev.monicabridge.api.MonicaBridgeContract
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import takagi.ru.monica.R
@@ -79,6 +81,10 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
     private var tokenInfo: BridgeAuthTokenInfo? = null
     private var decision: BridgeAuthDecision? = null
     private var pairingState: BridgePairingState = BridgePairingState.UNPAIRED
+    private var authController: BridgeAuthController? = null
+    private var workJob: Job? = null
+    private var promptActive = false
+    private var pendingBackgroundCleanup = false
 
     private var busy by mutableStateOf(false)
     private var passwordVisible by mutableStateOf(false)
@@ -102,7 +108,7 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         }
         // SecurePreferencesStore/Keystore 不能在主线程打开：全部校验与策略计算移到 IO 线程，
         // 通过后再在主线程渲染确认界面；无效 token 不渲染任何 UI。
-        lifecycleScope.launch {
+        workJob = lifecycleScope.launch {
             val prepared = withContext(Dispatchers.IO) { prepareLaunch(token, callerPackage) }
             if (isDestroyed || isFinishing) return@launch
             if (prepared == null) {
@@ -113,8 +119,14 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
             tokenInfo = prepared.second
             decision = prepared.third
             pairingState = prepared.fourth
+            authController = BridgeAuthController(Build.VERSION.SDK_INT, prepared.third)
             setContent { BridgeAuthScreen() }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        pendingBackgroundCleanup = false
     }
 
     /** 记录固定拒绝事件并返回 RESULT_CANCELED；不渲染 UI。 */
@@ -125,17 +137,46 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        // 敏感输入不跨后台保留；vault 解锁/会话由服务端 TTL 与 close/锁屏机制管理。
-        passwordInput = ""
+        // 系统 BiometricPrompt 可能短暂触发 onStop；此时等待回调按生命周期决定是否清理。
+        if (promptActive) {
+            pendingBackgroundCleanup = true
+        } else {
+            handleBackground()
+        }
     }
 
     override fun onDestroy() {
+        workJob?.cancel()
+        workJob = null
+        promptActive = false
+        pendingBackgroundCleanup = false
         passwordInput = ""
+        passwordVisible = false
+        runtime?.vaultSession?.lock()
+        authController?.onBackground()
         if (!resultPublished && !isChangingConfigurations) {
             setResult(RESULT_CANCELED)
         }
         super.onDestroy()
     }
+
+    /** 取消全部异步工作、锁定 bridge 保险库并清除敏感输入；返回后必须重新认证。 */
+    private fun handleBackground() {
+        workJob?.cancel()
+        workJob = null
+        busy = false
+        promptActive = false
+        pendingBackgroundCleanup = false
+        passwordInput = ""
+        passwordVisible = false
+        errorRes = null
+        authController?.onBackground()
+        runtime?.vaultSession?.lock()
+    }
+
+    /** 当前 Activity 是否处于前台可见状态；后台禁止 finalize/publish。 */
+    private fun isForeground(): Boolean =
+        !isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
     /**
      * 在后台线程校验启动方包名/签名、白名单、token 绑定与独立认证策略。
@@ -147,6 +188,15 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         callerPackage: String,
     ): Quadruple<BridgeRuntime.Runtime, BridgeAuthTokenInfo, BridgeAuthDecision, BridgePairingState>? {
         val rt = BridgeRuntime.getOrNull(applicationContext) ?: return null
+        // AuthActivity token 启动限速（按调用方包名）；超限直接拒绝且不渲染 UI。
+        if (!rt.rateLimiter.tryAcquire(
+                "auth-launch|" + callerPackage,
+                null,
+                BridgeRateLimitKind.SENSITIVE,
+            )
+        ) {
+            return null
+        }
         if (!runCatching { rt.allowlist.isEnabled() }.getOrDefault(false)) return null
         val callerUid = runCatching {
             packageManager.getPackageUid(callerPackage, 0)
@@ -199,24 +249,37 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         )
     }
 
-    /** 点击“验证并批准”：按策略启动平台认证或直接显示主密码输入。 */
+    /** 点击“验证并批准”：由状态机决定平台认证、主密码（仅 API 26–29）或拒绝。 */
     private fun onConfirmClicked() {
         if (busy) return
         val d = decision ?: return
+        val controller = authController ?: return
         errorRes = null
-        if (!d.platformAuthRequired) {
-            passwordVisible = true
-            return
-        }
-        launchPlatformAuth(d)
+        applyAuthAction(controller.begin(), d)
     }
 
-    /** 启动 AndroidX BiometricPrompt；API 30+ 可按策略允许强生物/设备凭据，26–29 仅强生物。 */
+    /** 按状态机动作更新 UI；API 30+ 的错误/异常/取消绝不会进入 SHOW_PASSWORD。 */
+    private fun applyAuthAction(action: BridgeAuthAction, d: BridgeAuthDecision) {
+        when (action) {
+            BridgeAuthAction.LAUNCH_PLATFORM_AUTH -> launchPlatformAuth(d)
+            BridgeAuthAction.SHOW_PASSWORD ->
+                if (authController?.canSubmitPassword() == true) {
+                    passwordVisible = true
+                } else {
+                    errorRes = R.string.ime_bridge_auth_error_unavailable
+                }
+            BridgeAuthAction.TRY_BIOMETRIC_KEY -> unlockWithBiometricKey()
+            BridgeAuthAction.SHOW_ERROR, BridgeAuthAction.DENIED ->
+                errorRes = R.string.ime_bridge_auth_error_unavailable
+        }
+    }
+
+    /** 启动 AndroidX BiometricPrompt；API 30+ 强生物/设备凭据，26–29 仅强生物。 */
     private fun launchPlatformAuth(d: BridgeAuthDecision) {
+        val controller = authController ?: return
         val allowed = d.allowedAuthenticators
         if (allowed.isEmpty()) {
-            errorRes = R.string.ime_bridge_auth_error_unavailable
-            if (d.masterPasswordAllowed) passwordVisible = true
+            applyAuthAction(controller.onPlatformAuthException(), d)
             return
         }
         var authenticators = 0
@@ -242,13 +305,16 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (isDestroyed || isFinishing) return
+                    promptActive = false
+                    if (pendingBackgroundCleanup || !isForeground() || isDestroyed || isFinishing) {
+                        handleBackground()
+                        return
+                    }
                     errorRes = R.string.ime_bridge_auth_error_biometric
-                    val allowPassword = decision?.masterPasswordAllowed == true
                     val userAborted = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
                         errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
                         errorCode == BiometricPrompt.ERROR_CANCELED
-                    if (allowPassword && userAborted) passwordVisible = true
+                    applyAuthAction(controller.onPlatformAuthError(userAborted), d)
                 }
 
                 override fun onAuthenticationFailed() {
@@ -256,45 +322,64 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
                 }
 
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    if (isDestroyed || isFinishing) return
-                    unlockWithBiometricKey()
+                    promptActive = false
+                    if (pendingBackgroundCleanup || !isForeground() || isDestroyed || isFinishing) {
+                        handleBackground()
+                        return
+                    }
+                    applyAuthAction(controller.onPlatformAuthSucceeded(), d)
                 }
             },
         )
+        promptActive = true
         runCatching { prompt.authenticate(builder.build()) }.onFailure {
-            errorRes = R.string.ime_bridge_auth_error_unavailable
-            if (decision?.masterPasswordAllowed == true) passwordVisible = true
+            promptActive = false
+            applyAuthAction(controller.onPlatformAuthException(), d)
         }
     }
 
-    /** 平台认证成功后尝试读取生物/Keystore 包装的 MDK；失败则回退主密码输入。 */
+    /** 平台认证成功后尝试读取生物/Keystore 包装的 MDK；失败时仅 API 26–29 可回退主密码。 */
     private fun unlockWithBiometricKey() {
         val rt = runtime ?: return
+        val controller = authController ?: return
+        if (!isForeground()) {
+            handleBackground()
+            return
+        }
         busy = true
         errorRes = null
-        lifecycleScope.launch {
+        workJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.Default) { rt.vaultSession.unlockWithBiometric() }
             busy = false
-            if (isDestroyed || isFinishing) return@launch
+            if (isDestroyed || isFinishing || !isForeground()) {
+                handleBackground()
+                return@launch
+            }
             when (result) {
                 BridgeVaultUnlockResult.SUCCESS -> finalizeApproval()
                 BridgeVaultUnlockResult.VAULT_NOT_PROTECTED ->
                     errorRes = R.string.ime_bridge_auth_unavailable_vault
                 else -> {
-                    if (decision?.masterPasswordAllowed == true) {
-                        passwordVisible = true
-                    } else {
-                        errorRes = R.string.ime_bridge_auth_error_unavailable
-                    }
+                    val d = decision ?: return@launch
+                    applyAuthAction(controller.onBiometricKeyUnavailable(), d)
                 }
             }
         }
     }
 
-    /** 提交主密码：在后台校验并解锁 bridge 自有 MDK；成功后完成授权。 */
+    /** 提交主密码：仅 API 26–29 且状态机允许时执行；成功后完成授权。 */
     private fun submitPassword() {
         if (busy) return
         val rt = runtime ?: return
+        val controller = authController ?: return
+        if (!controller.canSubmitPassword()) {
+            errorRes = R.string.ime_bridge_auth_error_unavailable
+            return
+        }
+        if (!isForeground()) {
+            handleBackground()
+            return
+        }
         val password = passwordInput
         passwordInput = ""
         if (password.isEmpty()) {
@@ -303,10 +388,13 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         }
         busy = true
         errorRes = null
-        lifecycleScope.launch {
+        workJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.Default) { rt.vaultSession.unlockWithPassword(password) }
             busy = false
-            if (isDestroyed || isFinishing) return@launch
+            if (isDestroyed || isFinishing || !isForeground()) {
+                handleBackground()
+                return@launch
+            }
             when (result) {
                 BridgeVaultUnlockResult.SUCCESS -> finalizeApproval()
                 BridgeVaultUnlockResult.INVALID_CREDENTIAL ->
@@ -318,10 +406,16 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         }
     }
 
-    /** 认证与解锁成功后：先标记 authToken 已授权，再登记配对公钥，最后返回 RESULT_OK。 */
+    /** 认证与解锁成功后：标记 authToken、登记配对并只让当前 authToken 存活；失败不登记配对。 */
     private fun finalizeApproval() {
+        val controller = authController ?: return
         val rt = runtime ?: return
         val info = tokenInfo ?: return
+        // 前台与授权状态双重门禁：后台/已销毁/未完成必要认证时绝不 finalize 或返回 RESULT_OK。
+        if (!controller.canFinalize(isForeground(), isFinishing, isDestroyed)) {
+            BridgeLogger.warn(BridgeLogEvent.AUTH_REJECTED)
+            return
+        }
         val failure: BridgeSessionFailure? = try {
             val markFailure = rt.sessionStore.markAuthorized(
                 authToken = info.authToken,
@@ -333,9 +427,10 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
             if (markFailure != null) {
                 markFailure
             } else {
-                // authToken 仍有效且已完成独立认证后，才登记（或替换）已配对公钥；失败则
-                // 保持未配对（敏感方法仍被拒绝），不把异常当作成功。
+                // 仅在 authToken 仍有效且已完成独立认证后登记配对；配对变更时撤销该调用方
+                // 旧会话/旧 token（保留当前 authToken 供本次兑换）。
                 rt.pairingStore.confirmPairing(info.caller, info.clientPublicKeyDer)
+                rt.sessionStore.revokeCaller(info.caller, keepAuthToken = info.authToken)
                 null
             }
         } catch (_: Exception) {
@@ -346,19 +441,27 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
             errorRes = R.string.ime_bridge_auth_rejected
             return
         }
+        if (!isForeground()) {
+            handleBackground()
+            return
+        }
         BridgeLogger.info(BridgeLogEvent.AUTH_APPROVED)
         publishResult(true)
     }
 
-    /** 只发布一次结果并结束；成功 RESULT_OK，其余 RESULT_CANCELED。 */
+    /** 发布结果；仅首次生效，防止后台/重复回调覆盖结果。 */
     private fun publishResult(success: Boolean) {
         if (resultPublished) return
         resultPublished = true
-        setResult(if (success) RESULT_OK else RESULT_CANCELED)
+        workJob = null
+        if (success) {
+            setResult(RESULT_OK)
+        } else {
+            setResult(RESULT_CANCELED)
+        }
         finish()
     }
 
-    /** 授权确认界面：展示调用方/证书/公钥指纹/scope，要求用户显式确认与独立认证。 */
     @Composable
     private fun BridgeAuthScreen() {
         val info = tokenInfo

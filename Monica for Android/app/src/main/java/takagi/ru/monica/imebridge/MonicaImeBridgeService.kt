@@ -59,7 +59,13 @@ class MonicaImeBridgeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        runCatching { registerReceiver(onScreenOff, IntentFilter(Intent.ACTION_SCREEN_OFF)) }
+        screenOffReceiverRegistered = runCatching {
+            registerReceiver(onScreenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }.isSuccess
+        if (!screenOffReceiverRegistered) {
+            // 无法监听锁屏事件时 fail-closed：后续所有调用在 allowedCaller 中拒绝。
+            BridgeLogger.warn(BridgeLogEvent.INTERNAL_ERROR)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder {
@@ -74,7 +80,10 @@ class MonicaImeBridgeService : Service() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(onScreenOff) }
+        if (screenOffReceiverRegistered) {
+            runCatching { unregisterReceiver(onScreenOff) }
+            screenOffReceiverRegistered = false
+        }
         BridgeRuntime.existing()?.clearAll()
         super.onDestroy()
     }
@@ -93,6 +102,7 @@ class MonicaImeBridgeService : Service() {
 
     /** 解析并校验调用方白名单；失败返回 null 并记录固定事件码。 */
     private fun allowedCaller(runtime: BridgeRuntime.Runtime): BridgeCallerIdentity? {
+        if (!screenOffReceiverRegistered) return null
         // 每次调用先从磁盘同步配置；配置（开关/白名单）变化会立即撤销全部 bridge 会话。
         runtime.syncConfig()
         val uid = Binder.getCallingUid()
@@ -243,6 +253,8 @@ class MonicaImeBridgeService : Service() {
     }
 
     /** Binder 实现：所有方法都先做白名单校验，再执行最小权限逻辑。 */
+    private var screenOffReceiverRegistered = false
+
     private val binder = object : IMonicaImeBridge.Stub() {
         override fun getProtocolVersion(): Int {
             val runtime = BridgeRuntime.getOrNull(applicationContext)
@@ -307,13 +319,21 @@ class MonicaImeBridgeService : Service() {
                 return confirmError(runtime, caller, MonicaBridgeContract.STATUS_BRIDGE_DISABLED)
             }
             return try {
-                runtime.handshakeManager.confirmHandshake(caller, request).also { result ->
-                    if (result.envelope?.status == MonicaBridgeContract.STATUS_OK) {
-                        BridgeLogger.info(BridgeLogEvent.HANDSHAKE_CONFIRMED)
-                    } else {
-                        BridgeLogger.warn(BridgeLogEvent.HANDSHAKE_REJECTED)
-                    }
+                val result = runtime.handshakeManager.confirmHandshake(caller, request)
+                val envelope = result.envelope
+                val signed = envelope?.serverSignature
+                if (result.status == MonicaBridgeContract.STATUS_OK &&
+                    (signed == null || signed.isEmpty())
+                ) {
+                    BridgeLogger.warn(BridgeLogEvent.HANDSHAKE_REJECTED)
+                    return confirmError(runtime, caller, MonicaBridgeContract.STATUS_DENIED)
                 }
+                if (result.status == MonicaBridgeContract.STATUS_OK) {
+                    BridgeLogger.info(BridgeLogEvent.HANDSHAKE_CONFIRMED)
+                } else {
+                    BridgeLogger.warn(BridgeLogEvent.HANDSHAKE_REJECTED)
+                }
+                result
             } catch (_: Exception) {
                 BridgeLogger.warn(BridgeLogEvent.INTERNAL_ERROR)
                 confirmError(runtime, caller, MonicaBridgeContract.STATUS_DENIED)
@@ -346,6 +366,7 @@ class MonicaImeBridgeService : Service() {
                     MonicaBridgeContract.METHOD_REQUEST_AUTHORIZATION,
                     pairingState,
                 )?.let { status ->
+                    runtime.sessionStore.revokeCaller(caller)
                     return authError(runtime, status, request, caller)
                 }
                 val params = BridgeRequestParams.RequestAuthorization
@@ -437,6 +458,7 @@ class MonicaImeBridgeService : Service() {
                     MonicaBridgeContract.METHOD_GET_AUTHORIZATION_STATE,
                     pairingState,
                 )?.let { status ->
+                    runtime.sessionStore.revokeCaller(caller)
                     return sessionError(runtime, status, request, authToken, caller)
                 }
                 val params = BridgeRequestParams.GetAuthorizationState(authToken)
@@ -539,6 +561,7 @@ class MonicaImeBridgeService : Service() {
                     runtime.pairingStore.state(caller, ticket.clientPublicKeyDer),
                 )
                 if (pairingStatus != null) {
+                    runtime.sessionStore.revokeCaller(caller)
                     return searchError(runtime, pairingStatus, request, sessionToken, query, limit, caller)
                 }
                 val params = BridgeRequestParams.Search(sessionToken, query, limit)
@@ -631,6 +654,7 @@ class MonicaImeBridgeService : Service() {
                     runtime.pairingStore.state(caller, ticket.clientPublicKeyDer),
                 )
                 if (pairingStatus != null) {
+                    runtime.sessionStore.revokeCaller(caller)
                     return secretError(runtime, pairingStatus, request, sessionToken, entryId, caller)
                 }
                 val params = BridgeRequestParams.GetEntrySecret(sessionToken, entryId)
@@ -661,8 +685,40 @@ class MonicaImeBridgeService : Service() {
                 if (!runtime.vaultSession.isUnlocked()) {
                     return secretError(runtime, MonicaBridgeContract.STATUS_UNLOCKED_NEEDED, request, sessionToken, entryId, caller)
                 }
-                when (val secret = runtime.vaultSession.getSecret(entryId.orEmpty())) {
+                val snapshot = runtime.vaultSession.getSecretSnapshot(entryId.orEmpty())
+                when (val secret = snapshot.lookup) {
                     is BridgeSecretLookup.Success -> {
+                        // I-3：返回前复核 allowlist/session/配对/vault generation；并发撤销时丢弃明文。
+                        val callerStillAllowed = bridgeEnabled(runtime) && allowedCaller(runtime) == caller
+                        val sessionStillActive = runtime.sessionStore.validateSession(
+                            sessionToken,
+                            sessionId,
+                            caller,
+                            ticket.clientPublicKeyDer,
+                        ) is BridgeSessionValidation.Active
+                        val pairingStillPaired = runtime.pairingStore.state(caller, ticket.clientPublicKeyDer) ==
+                            BridgePairingState.PAIRED
+                        val vaultStillUnlocked = runtime.vaultSession.isUnlocked()
+                        val generationMatches = runtime.vaultSession.generation() == snapshot.generation
+                        if (!BridgeSecretReleaseGuard.canRelease(
+                                allowlistStillAllowed = callerStillAllowed,
+                                sessionStillActive = sessionStillActive,
+                                pairingStillPaired = pairingStillPaired,
+                                vaultStillUnlocked = vaultStillUnlocked,
+                                generationMatches = generationMatches,
+                            )
+                        ) {
+                            runtime.vaultSession.lock()
+                            BridgeLogger.warn(BridgeLogEvent.SENSITIVE_DENIED)
+                            return secretError(
+                                runtime,
+                                MonicaBridgeContract.STATUS_DENIED,
+                                request,
+                                sessionToken,
+                                entryId,
+                                caller,
+                            )
+                        }
                         val payload = BridgeResponsePayload.Secret(entryId, secret.secret)
                         val envelope = runtime.verifier.signSuccess(
                             MonicaBridgeContract.METHOD_GET_ENTRY_SECRET,
@@ -708,6 +764,18 @@ class MonicaImeBridgeService : Service() {
             if (request == null) {
                 return closeError(runtime, MonicaBridgeContract.STATUS_DENIED, null, sessionToken, caller)
             }
+            if (lockIfDeviceLocked(runtime)) {
+                return closeError(runtime, MonicaBridgeContract.STATUS_AUTH_REQUIRED, request, sessionToken, caller)
+            }
+            if (!runtime.rateLimiter.tryAcquire(
+                    "close|" + runtime.callerKey(caller, ByteArray(0)),
+                    null,
+                    BridgeRateLimitKind.SENSITIVE,
+                )
+            ) {
+                BridgeLogger.warn(BridgeLogEvent.SENSITIVE_DENIED)
+                return closeError(runtime, MonicaBridgeContract.STATUS_RATE_LIMITED, request, sessionToken, caller)
+            }
             return try {
                 val sessionId = request.sessionId
                 if (sessionId == null) {
@@ -723,6 +791,7 @@ class MonicaImeBridgeService : Service() {
                     runtime.pairingStore.state(caller, ticket.clientPublicKeyDer),
                 )
                 if (pairingStatus != null) {
+                    runtime.sessionStore.revokeCaller(caller)
                     return closeError(runtime, pairingStatus, request, sessionToken, caller)
                 }
                 val params = BridgeRequestParams.CloseAuthorization(sessionToken)

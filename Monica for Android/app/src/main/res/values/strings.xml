@@ -4714,4 +4714,9 @@ Signing certificate SHA-256: %2$s</string>
     <string name="ime_bridge_removed_message">Keyboard removed.</string>
     <string name="ime_bridge_loading">Loading…</string>
     <string name="ime_bridge_back">Back</string>
+    <string name="ime_bridge_pairing_title">Paired clients</string>
+    <string name="ime_bridge_pairing_empty">No client is paired yet.</string>
+    <string name="ime_bridge_pairing_key_label">Client key fingerprint: %1$s</string>
+    <string name="ime_bridge_pairing_revoke_button">Revoke</string>
+    <string name="ime_bridge_pairing_revoked_message">Pairing revoked; old sessions are invalidated on the next call.</string>
 </resources>

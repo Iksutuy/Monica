@@ -295,4 +295,85 @@ class BridgeHandshakeTest {
         // 过期握手无法继续授权
         assertFalse(manager.pendingCount() > 0)
     }
+    @Test
+    fun clientNonceIsOneTimePerCaller() {
+        val first = manager.beginHandshake(caller, newRequest(nonceFill = 0x41))
+        assertEquals(MonicaBridgeContract.STATUS_OK, first.status)
+        val replay = manager.beginHandshake(caller, newRequest(nonceFill = 0x41))
+        assertEquals(MonicaBridgeContract.STATUS_REPLAY, replay.status)
+        assertNull(replay.response)
+        // 其它调用方/新的 nonce 仍可握手
+        assertEquals(
+            MonicaBridgeContract.STATUS_OK,
+            manager.beginHandshake(caller, newRequest(nonceFill = 0x42)).status,
+        )
+    }
+
+    @Test
+    fun beginHandshakeIsRateLimitedPerCaller() {
+        repeat(MonicaBridgeContract.MAX_SENSITIVE_CALLS_PER_WINDOW) { index ->
+            assertEquals(
+                MonicaBridgeContract.STATUS_OK,
+                manager.beginHandshake(caller, newRequest(nonceFill = (index + 1).toByte())).status,
+            )
+        }
+        assertEquals(
+            MonicaBridgeContract.STATUS_RATE_LIMITED,
+            manager.beginHandshake(caller, newRequest(nonceFill = 0x7F)).status,
+        )
+    }
+
+    @Test
+    fun confirmedHandshakesAreBoundedAndEvictOldest() {
+        val bounded = BridgeHandshakeManager(
+            identityManager = identityManager,
+            serverIdentity = serverIdentity,
+            pairingStore = pairingStore,
+            nowMs = { now },
+            maxConfirmed = 1,
+        )
+        val firstRequest = newRequest(nonceFill = 0x51)
+        val firstResponse = bounded.beginHandshake(caller, firstRequest).response!!
+        assertEquals(
+            MonicaBridgeContract.STATUS_OK,
+            bounded.confirmHandshake(caller, confirmation(firstRequest, firstResponse)).envelope?.status,
+        )
+        val secondRequest = newRequest(nonceFill = 0x52)
+        val secondResponse = bounded.beginHandshake(caller, secondRequest).response!!
+        assertEquals(
+            MonicaBridgeContract.STATUS_OK,
+            bounded.confirmHandshake(caller, confirmation(secondRequest, secondResponse)).envelope?.status,
+        )
+        assertEquals(1, bounded.confirmedCount())
+        assertNull(bounded.confirmedForAuthorization(caller, firstResponse.handshakeId))
+        assertNotNull(bounded.confirmedForAuthorization(caller, secondResponse.handshakeId))
+    }
+
+    @Test
+    fun confirmSigningFailureDoesNotConfirmPendingOrRegisterPairing() {
+        var signCalls = 0
+        val failingIdentity = BridgeIdentityManager(object : BridgeIdentityKeyStore {
+            override fun loadOrCreate(): BridgeIdentityKeyHandle = object : BridgeIdentityKeyHandle {
+                override val publicKeyDer: ByteArray = serverKeys.publicKeyDer.copyOf()
+                override fun sign(data: ByteArray): ByteArray {
+                    signCalls++
+                    if (signCalls >= 2) throw IllegalStateException("signing unavailable")
+                    return serverKeys.sign(data)
+                }
+            }
+        })
+        val failingManager = BridgeHandshakeManager(
+            identityManager = failingIdentity,
+            serverIdentity = serverIdentity,
+            pairingStore = pairingStore,
+            nowMs = { now },
+        )
+        val request = newRequest(nonceFill = 0x61)
+        val response = failingManager.beginHandshake(caller, request).response!!
+        val confirm = failingManager.confirmHandshake(caller, confirmation(request, response))
+        assertTrue(confirm.envelope?.status != MonicaBridgeContract.STATUS_OK)
+        assertEquals(0, failingManager.confirmedCount())
+        assertEquals(BridgePairingState.UNPAIRED, pairingStore.state(caller, clientKeys.publicKeyDer))
+    }
+
 }

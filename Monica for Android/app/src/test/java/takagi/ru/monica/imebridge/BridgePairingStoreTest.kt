@@ -104,4 +104,21 @@ class BridgePairingStoreTest {
         assertEquals(firstKey.fingerprintHex, pairing.publicKeyFingerprint(firstKey.publicKeyDer))
         assertEquals(64, pairing.publicKeyFingerprint(firstKey.publicKeyDer).length)
     }
+    @Test
+    fun storageListsPairedClientsAndRevokesCallerRecordsForSettingsPage() {
+        val file = tempFile()
+        val store = store(file)
+        store.confirmPairing(caller, firstKey.publicKeyDer)
+        store.observe(caller, secondKey.publicKeyDer)
+        val storage = BridgePairingFileStorage(file)
+        val callerKey = store.callerKey(caller)
+        assertTrue(storage.listPaired().containsKey(callerKey))
+        assertTrue(storage.listPending().containsKey(callerKey))
+
+        storage.removeCaller(callerKey)
+        assertFalse(storage.listPaired().containsKey(callerKey))
+        assertFalse(storage.listPending().containsKey(callerKey))
+        assertEquals(BridgePairingState.UNPAIRED, store.state(caller, firstKey.publicKeyDer))
+    }
+
 }

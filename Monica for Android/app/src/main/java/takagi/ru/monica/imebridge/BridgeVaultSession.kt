@@ -22,6 +22,13 @@ enum class BridgeVaultUnlockResult {
     UNAVAILABLE,
 }
 
+/** 单条密码读取快照：包含读取时的 vault generation，用于返回前复核是否被并发锁定/重解锁。 */
+data class BridgeSecretSnapshot(
+    val lookup: BridgeSecretLookup,
+    val generation: Long,
+    val unlocked: Boolean,
+)
+
 /**
  * bridge 独立解锁会话。
  *
@@ -50,6 +57,7 @@ class BridgeVaultSession(
     private val lock = Any()
     private var index: BridgePasswordIndex? = null
     private var expiresAtMs: Long = 0L
+    private var generationCounter: Long = 0L
 
     /** 使用主密码解锁并加载独立元数据索引。 */
     fun unlockWithPassword(password: String): BridgeVaultUnlockResult {
@@ -96,10 +104,22 @@ class BridgeVaultSession(
      * @return 成功返回单条密码；未解锁返回 [BridgeSecretLookup.Unavailable]；条目不存在返回
      *   [BridgeSecretLookup.NotFound]。
      */
-    fun getSecret(entryId: String): BridgeSecretLookup = synchronized(lock) {
-        if (!isUnlockedLocked()) return BridgeSecretLookup.Unavailable
-        return repository.getSecret(keyProvider, entryId)
+    fun getSecret(entryId: String): BridgeSecretLookup = getSecretSnapshot(entryId).lookup
+
+    /**
+     * 读取单条密码并返回读取时的 vault generation；服务层在签名/返回前复核 generation
+     * 与 session/配对/白名单，若期间发生 lock/解锁/撤销则丢弃结果。
+     */
+    fun getSecretSnapshot(entryId: String): BridgeSecretSnapshot = synchronized(lock) {
+        if (!isUnlockedLocked()) {
+            return BridgeSecretSnapshot(BridgeSecretLookup.Unavailable, generationCounter, false)
+        }
+        val lookup = repository.getSecret(keyProvider, entryId)
+        BridgeSecretSnapshot(lookup, generationCounter, true)
     }
+
+    /** 当前 vault generation；解锁/锁定/过期清理都会递增。 */
+    fun generation(): Long = synchronized(lock) { generationCounter }
 
     /** 锁定 bridge 会话：丢弃索引并清零 MDK；不影响主应用/IME。 */
     fun lock() {
@@ -129,6 +149,7 @@ class BridgeVaultSession(
                         val entries = repository.loadIndex(keyProvider)
                         index = BridgePasswordIndex(entries)
                         expiresAtMs = nowMs() + ttlMs
+                        generationCounter++
                         BridgeVaultUnlockResult.SUCCESS
                     } catch (_: Exception) {
                         clearLocked()
@@ -168,6 +189,7 @@ class BridgeVaultSession(
     private fun clearLocked() {
         index = null
         expiresAtMs = 0L
+        generationCounter++
         keyProvider.lock()
     }
 }

@@ -42,13 +42,14 @@ class BridgeAuthPolicyTest {
             setOf(BridgeAuthenticator.BIOMETRIC_STRONG, BridgeAuthenticator.DEVICE_CREDENTIAL),
             withBiometric.allowedAuthenticators,
         )
-        assertTrue(withBiometric.masterPasswordAllowed)
+        assertFalse("API 30+ 不得回退主密码", withBiometric.masterPasswordAllowed)
         assertNull(withBiometric.blockReason)
 
         val deviceCredentialOnly = BridgeAuthPolicy.decide(30, true, hasStrongBiometric = false, true, true)
         assertTrue(deviceCredentialOnly.allowed)
         assertTrue(deviceCredentialOnly.platformAuthRequired)
         assertEquals(setOf(BridgeAuthenticator.DEVICE_CREDENTIAL), deviceCredentialOnly.allowedAuthenticators)
+        assertFalse("仅设备凭据也不得回退主密码", deviceCredentialOnly.masterPasswordAllowed)
     }
 
     @Test

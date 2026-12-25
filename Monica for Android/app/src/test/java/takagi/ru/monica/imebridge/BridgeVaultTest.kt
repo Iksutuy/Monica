@@ -189,4 +189,30 @@ class BridgeVaultSessionTest {
         assertFalse(unprotectedSession.isVaultProtected())
         assertFalse(unprotectedSession.isUnlocked())
     }
+    @Test
+    fun secretSnapshotGenerationDetectsConcurrentLockAndGuardIsFailClosed() {
+        val initialGeneration = session.generation()
+        assertTrue(session.unlockWithPassword("correct-master-password") == BridgeVaultUnlockResult.SUCCESS)
+        val unlockedGeneration = session.generation()
+        assertTrue(unlockedGeneration > initialGeneration)
+
+        val snapshot = session.getSecretSnapshot("1")
+        assertTrue(snapshot.unlocked)
+        assertEquals(unlockedGeneration, snapshot.generation)
+        assertEquals(BridgeSecretLookup.Success("s3cret!"), snapshot.lookup)
+
+        session.lock()
+        assertTrue(session.generation() > unlockedGeneration)
+        val lockedSnapshot = session.getSecretSnapshot("1")
+        assertFalse(lockedSnapshot.unlocked)
+        assertEquals(BridgeSecretLookup.Unavailable, lockedSnapshot.lookup)
+
+        assertTrue(BridgeSecretReleaseGuard.canRelease(true, true, true, true, true))
+        assertFalse(BridgeSecretReleaseGuard.canRelease(false, true, true, true, true))
+        assertFalse(BridgeSecretReleaseGuard.canRelease(true, false, true, true, true))
+        assertFalse(BridgeSecretReleaseGuard.canRelease(true, true, false, true, true))
+        assertFalse(BridgeSecretReleaseGuard.canRelease(true, true, true, false, true))
+        assertFalse(BridgeSecretReleaseGuard.canRelease(true, true, true, true, false))
+    }
+
 }

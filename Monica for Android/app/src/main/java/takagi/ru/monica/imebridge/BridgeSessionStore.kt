@@ -160,9 +160,18 @@ class BridgeSessionStore(
         val expiresAtMs: Long,
     )
 
+    private data class ClientIdentityKey(
+        val uid: Int,
+        val packageName: String,
+        val certSha256Hex: String,
+        val clientPublicKeyFingerprint: String,
+    )
+
     private val lock = Any()
     private val authTokens = HashMap<String, AuthRecord>()
     private val sessionsById = HashMap<String, SessionRecord>()
+    // 每个 client identity（调用方 UID/包/证书 + 客户端身份公钥）最多一个活跃 session。
+    private val sessionIdByClient = HashMap<ClientIdentityKey, String>()
 
     /**
      * 签发一次性授权 token。
@@ -262,6 +271,11 @@ class BridgeSessionStore(
             if (!bindingMatches(record, caller, clientPublicKeyDer, handshakeId, scopeMask)) {
                 return BridgeSessionFailure.INVALID_BINDING
             }
+            // 重新授权同一 client identity 时原子撤销旧 session 与其它 authToken（保留当前 token）。
+            revokeClientLocked(
+                clientKey(record.caller, record.clientPublicKeyFingerprint),
+                keepAuthToken = authToken,
+            )
             record.state = BridgeAuthTokenState.AUTHORIZED
             return null
         }
@@ -312,8 +326,12 @@ class BridgeSessionStore(
                 scopeMask = record.scopeMask,
                 expiresAtMs = now + MonicaBridgeContract.SESSION_TTL_MS,
             )
+            // 兑换时原子撤销同 client identity 的旧 session 与其它 authToken，仅保留新 session。
+            val key = clientKey(record.caller, record.clientPublicKeyFingerprint)
+            revokeClientLocked(key, keepAuthToken = authToken)
             record.state = BridgeAuthTokenState.CONSUMED
             sessionsById[sessionId] = session
+            sessionIdByClient[key] = sessionId
             return BridgeExchangeOutcome.Success(
                 sessionId = sessionId,
                 sessionToken = sessionToken,
@@ -345,7 +363,7 @@ class BridgeSessionStore(
             val session = sessionsById[sessionId]
                 ?: return BridgeSessionValidation.Invalid(BridgeSessionFailure.NOT_FOUND)
             if (session.expiresAtMs <= now) {
-                sessionsById.remove(sessionId)
+                removeSessionLocked(sessionId)
                 return BridgeSessionValidation.Invalid(BridgeSessionFailure.EXPIRED)
             }
             if (!BridgeCryptoUtils.constantTimeEquals(
@@ -357,6 +375,11 @@ class BridgeSessionStore(
             }
             if (session.caller != caller) {
                 return BridgeSessionValidation.Invalid(BridgeSessionFailure.INVALID_BINDING)
+            }
+            val key = clientKey(session.caller, session.clientPublicKeyFingerprint)
+            if (sessionIdByClient[key] != sessionId) {
+                removeSessionLocked(sessionId)
+                return BridgeSessionValidation.Invalid(BridgeSessionFailure.NOT_FOUND)
             }
             return BridgeSessionValidation.Active(session.toTicket())
         }
@@ -394,9 +417,28 @@ class BridgeSessionStore(
         val validation = validateSession(sessionToken, sessionId, caller, clientPublicKeyDer)
         if (validation is BridgeSessionValidation.Invalid) return validation.reason
         synchronized(lock) {
-            sessionsById.remove(checkNotNull(sessionId))
+            // 关闭会话同时失效该 client identity 的旧 session/authToken（原子撤销）。
+            revokeClientLocked(clientKey(caller, fingerprintOf(clientPublicKeyDer)), keepAuthToken = null)
         }
         return null
+    }
+
+    /** 撤销指定 client identity 的全部 session/authToken（配对/白名单撤销时调用）。 */
+    fun revokeClient(caller: BridgeCallerIdentity, clientPublicKeyDer: ByteArray) {
+        synchronized(lock) {
+            revokeClientLocked(clientKey(caller, fingerprintOf(clientPublicKeyDer)), keepAuthToken = null)
+        }
+    }
+
+    /**
+     * 撤销指定调用方的全部 session/authToken（跨客户端公钥；配对变更时调用）。
+     *
+     * @param keepAuthToken 需要保留的 authToken（AuthActivity 确认配对后保留当前待兑换 token）。
+     */
+    fun revokeCaller(caller: BridgeCallerIdentity, keepAuthToken: String? = null) {
+        synchronized(lock) {
+            revokeCallerLocked(caller, keepAuthToken)
+        }
     }
 
     /** 撤销全部授权 token 与会话（bridge 关闭、白名单变更、服务解绑、配置撤销）。 */
@@ -404,6 +446,7 @@ class BridgeSessionStore(
         synchronized(lock) {
             authTokens.clear()
             sessionsById.clear()
+            sessionIdByClient.clear()
         }
     }
 
@@ -441,7 +484,69 @@ class BridgeSessionStore(
         }
         val sessionIterator = sessionsById.entries.iterator()
         while (sessionIterator.hasNext()) {
-            if (sessionIterator.next().value.expiresAtMs <= now) sessionIterator.remove()
+            val entry = sessionIterator.next()
+            if (entry.value.expiresAtMs <= now) {
+                val key = clientKey(entry.value.caller, entry.value.clientPublicKeyFingerprint)
+                if (sessionIdByClient[key] == entry.key) sessionIdByClient.remove(key)
+                sessionIterator.remove()
+            }
+        }
+    }
+
+    /** 返回 client identity 键（调用方 UID/包/证书 + 客户端公钥指纹）。 */
+    private fun clientKey(caller: BridgeCallerIdentity, clientPublicKeyFingerprint: String): ClientIdentityKey =
+        ClientIdentityKey(
+            uid = caller.uid,
+            packageName = caller.packageName,
+            certSha256Hex = BridgeCryptoUtils.hex(caller.certificateSha256),
+            clientPublicKeyFingerprint = clientPublicKeyFingerprint,
+        )
+
+    /** 加锁状态下移除单个 session 及其 client 索引。 */
+    private fun removeSessionLocked(sessionId: String) {
+        val session = sessionsById.remove(sessionId) ?: return
+        val key = clientKey(session.caller, session.clientPublicKeyFingerprint)
+        if (sessionIdByClient[key] == sessionId) sessionIdByClient.remove(key)
+    }
+
+    /** 加锁状态下按 client identity 原子撤销旧 session 与其它 authToken。 */
+    private fun revokeClientLocked(key: ClientIdentityKey, keepAuthToken: String?) {
+        val sessionIterator = sessionsById.entries.iterator()
+        while (sessionIterator.hasNext()) {
+            val entry = sessionIterator.next()
+            if (clientKey(entry.value.caller, entry.value.clientPublicKeyFingerprint) == key) {
+                if (sessionIdByClient[key] == entry.key) sessionIdByClient.remove(key)
+                sessionIterator.remove()
+            }
+        }
+        val authIterator = authTokens.entries.iterator()
+        while (authIterator.hasNext()) {
+            val entry = authIterator.next()
+            if (entry.key != keepAuthToken &&
+                clientKey(entry.value.caller, entry.value.clientPublicKeyFingerprint) == key
+            ) {
+                authIterator.remove()
+            }
+        }
+    }
+
+    /** 加锁状态下按调用方（任意客户端公钥）撤销全部 session 与除 keepAuthToken 外的 token。 */
+    private fun revokeCallerLocked(caller: BridgeCallerIdentity, keepAuthToken: String?) {
+        val sessionIterator = sessionsById.entries.iterator()
+        while (sessionIterator.hasNext()) {
+            val entry = sessionIterator.next()
+            if (entry.value.caller == caller) {
+                val key = clientKey(entry.value.caller, entry.value.clientPublicKeyFingerprint)
+                if (sessionIdByClient[key] == entry.key) sessionIdByClient.remove(key)
+                sessionIterator.remove()
+            }
+        }
+        val authIterator = authTokens.entries.iterator()
+        while (authIterator.hasNext()) {
+            val entry = authIterator.next()
+            if (entry.value.caller == caller && entry.key != keepAuthToken) {
+                authIterator.remove()
+            }
         }
     }
 
