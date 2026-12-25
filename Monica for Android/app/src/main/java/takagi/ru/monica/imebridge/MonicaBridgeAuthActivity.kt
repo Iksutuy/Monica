@@ -86,6 +86,7 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
     private var workJob: Job? = null
     private var promptActive = false
     private var pendingBackgroundCleanup = false
+    private var platformAuthCallback: BiometricPrompt.AuthenticationCallback? = null
 
     private var busy by mutableStateOf(false)
     private var passwordVisible by mutableStateOf(false)
@@ -150,6 +151,7 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         workJob?.cancel()
         workJob = null
         promptActive = false
+        platformAuthCallback = null
         pendingBackgroundCleanup = false
         passwordInput = ""
         passwordVisible = false
@@ -169,6 +171,7 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         workJob = null
         busy = false
         promptActive = false
+        platformAuthCallback = null
         pendingBackgroundCleanup = false
         passwordInput = ""
         passwordVisible = false
@@ -305,39 +308,45 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
             builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             builder.setNegativeButtonText(getString(R.string.ime_bridge_auth_cancel))
         }
-        val prompt = BiometricPrompt(
-            this,
-            ContextCompat.getMainExecutor(this),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    promptActive = false
-                    if (pendingBackgroundCleanup || !isForeground() || isDestroyed || isFinishing) {
-                        handleBackground()
-                        return
-                    }
-                    errorRes = R.string.ime_bridge_auth_error_biometric
-                    val userAborted = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                        errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                        errorCode == BiometricPrompt.ERROR_CANCELED
-                    applyAuthAction(controller.onPlatformAuthError(userAborted), d)
+        // 保留当前平台认证回调引用：生命周期销毁/重新发起后忽略迟到回调，避免旧回调
+        // 覆盖新状态；回调本身仍是系统 BiometricPrompt 真实回调。
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                if (platformAuthCallback !== this) return
+                platformAuthCallback = null
+                promptActive = false
+                if (pendingBackgroundCleanup || !isForeground() || isDestroyed || isFinishing) {
+                    handleBackground()
+                    return
                 }
+                errorRes = R.string.ime_bridge_auth_error_biometric
+                val userAborted = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                    errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                    errorCode == BiometricPrompt.ERROR_CANCELED
+                applyAuthAction(controller.onPlatformAuthError(userAborted), d)
+            }
 
-                override fun onAuthenticationFailed() {
-                    // 单次失败由系统提示继续重试；不更新状态、不改变结果。
-                }
+            override fun onAuthenticationFailed() {
+                if (platformAuthCallback !== this) return
+                // 单次失败由系统提示继续重试；不更新状态、不改变结果。
+            }
 
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    promptActive = false
-                    if (pendingBackgroundCleanup || !isForeground() || isDestroyed || isFinishing) {
-                        handleBackground()
-                        return
-                    }
-                    applyAuthAction(controller.onPlatformAuthSucceeded(), d)
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                if (platformAuthCallback !== this) return
+                platformAuthCallback = null
+                promptActive = false
+                if (pendingBackgroundCleanup || !isForeground() || isDestroyed || isFinishing) {
+                    handleBackground()
+                    return
                 }
-            },
-        )
+                applyAuthAction(controller.onPlatformAuthSucceeded(), d)
+            }
+        }
+        platformAuthCallback = callback
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), callback)
         promptActive = true
         runCatching { prompt.authenticate(builder.build()) }.onFailure {
+            platformAuthCallback = null
             promptActive = false
             applyAuthAction(controller.onPlatformAuthException(), d)
         }

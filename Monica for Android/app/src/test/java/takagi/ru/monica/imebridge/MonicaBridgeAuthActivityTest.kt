@@ -30,7 +30,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
-import org.robolectric.shadows.ShadowBiometricPrompt
 import org.robolectric.shadows.ShadowKeyguardManager
 import org.robolectric.shadows.ShadowPackageManager
 import takagi.ru.monica.R
@@ -62,7 +61,7 @@ class MonicaBridgeAuthActivityTest {
     private val serverKeys = testKeyPair()
     private val mdk = testMdk()
     private val handshakeId = "h".repeat(32)
-    private val pairingFile: File = Files.createTempFile("auth-activity-pairing", ".properties").toFile().apply {
+    private fun tempFile(): File = Files.createTempFile("auth-activity-pairing", ".properties").toFile().apply {
         deleteOnExit()
     }
     private lateinit var runtime: BridgeRuntime.Runtime
@@ -76,7 +75,6 @@ class MonicaBridgeAuthActivityTest {
         keyguardShadow.setIsDeviceSecure(true)
         keyguardShadow.setIsKeyguardSecure(true)
         keyguardShadow.setKeyguardLocked(false)
-        ShadowBiometricPrompt.reset()
         val packageManager = app.packageManager
         val packageInfo = PackageInfo().apply {
             packageName = callerPackage
@@ -94,7 +92,7 @@ class MonicaBridgeAuthActivityTest {
         val allowlist = BridgeAllowlist(BridgeConfigStore(tempFile()), resolver)
         assertTrue(allowlist.addEntry(callerPackage, BridgeCryptoUtils.hex(certSha)))
         allowlist.setEnabled(true)
-        pairingStore = BridgePairingStore(BridgePairingFileStorage(pairingFile), serverKeys.fingerprintHex)
+        pairingStore = BridgePairingStore(BridgePairingFileStorage(tempFile()), serverKeys.fingerprintHex)
         sessionStore = BridgeSessionStore(nowMs = { now })
         val replayCache = BridgeReplayCache(nowMs = { now })
         val rateLimiter = BridgeRateLimiter(nowMs = { now })
@@ -139,7 +137,6 @@ class MonicaBridgeAuthActivityTest {
     fun tearDown() {
         runtime.vaultSession.lock()
         BridgeRuntime.installForTest(null)
-        ShadowBiometricPrompt.reset()
     }
 
     private fun issueToken(caller: BridgeCallerIdentity = this.caller): String =
@@ -182,6 +179,26 @@ class MonicaBridgeAuthActivityTest {
         val method = MonicaBridgeAuthActivity::class.java.getDeclaredMethod("onConfirmClicked")
         method.isAccessible = true
         method.invoke(activity)
+    }
+
+    private fun platformAuthCallback(activity: MonicaBridgeAuthActivity): AndroidXBiometricPrompt.AuthenticationCallback? {
+        val field = MonicaBridgeAuthActivity::class.java
+            .getDeclaredField("platformAuthCallback")
+            .apply { isAccessible = true }
+        return field.get(activity) as? AndroidXBiometricPrompt.AuthenticationCallback
+    }
+
+    private fun authenticationResult(): AndroidXBiometricPrompt.AuthenticationResult {
+        val cls = AndroidXBiometricPrompt.AuthenticationResult::class.java
+        val ctor = cls.declaredConstructors.firstOrNull { it.parameterCount == 2 }
+            ?: error("AuthenticationResult constructor not found")
+        ctor.isAccessible = true
+        return runCatching { ctor.newInstance(null, 0) }.getOrElse {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            unsafeClass.getMethod("allocateInstance", Class::class.java)
+                .invoke(unsafe, cls) as AndroidXBiometricPrompt.AuthenticationResult
+        }
     }
 
     private fun composeStateValue(activity: MonicaBridgeAuthActivity, fieldName: String): Any? {
@@ -282,8 +299,8 @@ class MonicaBridgeAuthActivityTest {
         assertFalse("有效 token 应渲染授权界面", activity.isFinishing)
 
         invokeOnConfirmClicked(activity)
-        awaitCondition { ShadowBiometricPrompt.getCurrentPrompt() != null }
-        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        awaitCondition { platformAuthCallback(activity) != null }
+        platformAuthCallback(activity)!!.onAuthenticationSucceeded(authenticationResult())
         awaitCondition { activity.isFinishing }
 
         // 成功 publishResult(true) 后 finish → onStop/onDestroy（真实生命周期回调）
@@ -303,8 +320,8 @@ class MonicaBridgeAuthActivityTest {
         awaitCondition { contentChildCount(activity) > 0 }
 
         invokeOnConfirmClicked(activity)
-        awaitCondition { ShadowBiometricPrompt.getCurrentPrompt() != null }
-        ShadowBiometricPrompt.authenticateCurrentSessionWithError(
+        awaitCondition { platformAuthCallback(activity) != null }
+        platformAuthCallback(activity)!!.onAuthenticationError(
             AndroidXBiometricPrompt.ERROR_USER_CANCELED,
             "cancelled",
         )
