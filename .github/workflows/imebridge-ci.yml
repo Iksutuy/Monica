@@ -7,6 +7,7 @@ on:
       - 'Monica for Android/**'
       - 'libs/**'
       - '.github/workflows/imebridge-ci.yml'
+      - '.github/scripts/**'
   workflow_dispatch:
 
 permissions:
@@ -37,7 +38,7 @@ jobs:
         run: chmod +x gradlew
       - name: Compile main and run imebridge unit tests
         run: |
-          ./gradlew --console=plain --no-daemon \
+          bash ../.github/scripts/run-gradle.sh \
             :app:compileDebugKotlin \
             :app:testDebugUnitTest \
             --tests 'takagi.ru.monica.imebridge.*'
@@ -72,7 +73,7 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x gradlew
       - name: Compile imeBridge Kotlin/resources (no signing required)
-        run: ./gradlew --console=plain --no-daemon :app:compileImeBridgeKotlin
+        run: bash ../.github/scripts/run-gradle.sh :app:compileImeBridgeKotlin
 
   ime-bridge-assemble-debug:
     name: Assemble debug APK
@@ -104,7 +105,7 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x gradlew
       - name: Assemble debug variant (builds current Rust JNI from source)
-        run: ./gradlew --console=plain --no-daemon :app:assembleDebug
+        run: bash ../.github/scripts/run-gradle.sh :app:assembleDebug
       - name: Upload debug APK
         if: always()
         uses: actions/upload-artifact@v4
@@ -136,7 +137,7 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x gradlew
       - name: Run lintDebug
-        run: ./gradlew --console=plain --no-daemon :app:lintDebug
+        run: bash ../.github/scripts/run-gradle.sh :app:lintDebug
       - name: Upload lint reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -169,7 +170,7 @@ jobs:
         run: chmod +x gradlew
       - name: Run IME unit regression suite
         run: |
-          ./gradlew --console=plain --no-daemon \
+          bash ../.github/scripts/run-gradle.sh \
             :app:testDebugUnitTest \
             --tests 'takagi.ru.monica.ime.*'
       - name: Upload IME test reports

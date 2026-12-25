@@ -129,7 +129,7 @@ class BridgeAuthControllerTest {
         assertEquals(BridgeAuthAction.LAUNCH_PLATFORM_AUTH, controller.begin())
         assertEquals(BridgeAuthAction.SHOW_ERROR, controller.onPlatformAuthError(userAborted = true))
         assertFalse(controller.canSubmitPassword())
-        assertFalse(controller.canFinalize(isForeground = true, isFinishing = false, isDestroyed = false))
+        assertFalse(controller.canFinalize(foreground = true, finishing = false, destroyed = false))
     }
 
 }
