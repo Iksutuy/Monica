@@ -102,6 +102,12 @@ object BridgeRuntime {
      *   null（调用方必须 fail-closed 拒绝所有 bridge 操作）。
      */
     @Synchronized
+    /** 仅供受控 runtime 测试注入；生产代码不得调用。 */
+    @androidx.annotation.VisibleForTesting
+    internal fun installForTest(runtime: Runtime?) {
+        instance = runtime
+    }
+
     fun getOrNull(context: Context): Runtime? {
         instance?.let { return it }
         val appContext = context.applicationContext

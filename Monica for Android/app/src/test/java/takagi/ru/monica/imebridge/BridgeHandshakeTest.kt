@@ -377,7 +377,7 @@ class BridgeHandshakeTest {
     }
 
     @Test
-    fun confirmHandshakeRateLimitsUnknownHandshakeSignatureSpamWithoutSigningOverLimit() {
+    fun confirmHandshakeRateLimitsUnknownHandshakeSignatureSpamAndSignsRateLimited() {
         var signCalls = 0
         val countingIdentity = BridgeIdentityManager(object : BridgeIdentityKeyStore {
             override fun loadOrCreate(): BridgeIdentityKeyHandle = object : BridgeIdentityKeyHandle {
@@ -408,10 +408,12 @@ class BridgeHandshakeTest {
         assertTrue(signedBudget > 0)
         val limited = countingManager.confirmHandshake(caller, bogus)
         assertEquals(MonicaBridgeContract.STATUS_RATE_LIMITED, limited.envelope?.status)
-        assertTrue("限速拒绝不得再触发签名", signCalls == signedBudget)
+        // ConfirmResult 冻结协议要求 confirm 错误（含限速）必须带签名；限速后每次拒绝仍有
+        // 1 次签名成本（残余风险，见 docs），但不再产生状态变更/确认。
+        assertEquals("限速拒绝应仍签名一次", signedBudget + 1, signCalls)
         assertTrue(
-            "限速拒绝信封必须为空签名（服务级背压）",
-            limited.envelope?.serverSignature?.isEmpty() == true,
+            "限速拒绝信封必须带服务器签名",
+            limited.envelope?.serverSignature?.isNotEmpty() == true,
         )
     }
 

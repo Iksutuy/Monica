@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import androidx.annotation.VisibleForTesting
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -263,17 +262,6 @@ class MonicaBridgeAuthActivity : AppCompatActivity() {
         errorRes = null
         applyAuthAction(controller.begin(), d)
     }
-
-    @VisibleForTesting
-    internal fun applyAuthActionForTest(action: BridgeAuthAction, decision: BridgeAuthDecision) {
-        applyAuthAction(action, decision)
-    }
-
-    @VisibleForTesting
-    internal fun errorResForTest(): Int? = errorRes
-
-    @VisibleForTesting
-    internal fun passwordVisibleForTest(): Boolean = passwordVisible
 
     /** 按状态机动作更新 UI；API 30+ 的错误/异常/取消绝不会进入 SHOW_PASSWORD。 */
     private fun applyAuthAction(action: BridgeAuthAction, d: BridgeAuthDecision) {
