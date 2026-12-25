@@ -91,7 +91,7 @@ class BridgeCredentialRepositoryTest {
     fun unlockedKeyProviderBuildsMetadataOnlyIndexAndDecryptsSingleSecret() {
         assertTrue(keyProvider.unlockWithPassword("correct-master-password") is BridgeVaultKeyAcquisition.Acquired)
         val index = repository.loadIndex(keyProvider)
-        assertEquals(2, index.size())
+        assertEquals(2, index.size)
         val mail = index.first { it.entryId == "1" }
         assertEquals("alice", mail.username)
         assertEquals("mail.example.com", mail.website)
