@@ -202,6 +202,12 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
+    lint {
+        // AGP 9.3.1 的 UnsafeIntentLaunchDetector 在当前 lint 运行环境（JDK 17）会因
+        // 调用 Java 21 的 java.util.List.removeLast() 崩溃；临时禁用该单个检测以保留
+        // 其余 lint 检查，升级 AGP/JDK 后应恢复（见 docs/ime-bridge/README.md）。
+        disable 'UnsafeIntentLaunch'
+    }
     buildFeatures {
         compose true
         buildConfig true

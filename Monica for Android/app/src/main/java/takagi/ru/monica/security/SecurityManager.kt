@@ -494,8 +494,8 @@ class SecurityManager private constructor(
      */
     internal fun readBridgeMdkWithPassword(password: String): ByteArray? {
         return try {
-            // I-10：bridge 专用 unwrap/validate 不触发 SessionManager/SecondarySessionManager
-            // markLocked，也不清理主应用运行时解锁缓存；所有读取使用 unwrapped 原始偏好。
+            // I-10：bridge 专用 unwrap/validate 不触发主应用会话 markLocked，
+            // 也不清理主应用运行时解锁缓存；所有读取使用 unwrapped 原始偏好。
             val prefs = PreparedSecureStore.unwrapForBridge(sharedPreferences)
             if (!hasBridgeMasterPasswordMaterial(prefs)) return null
             if (!prefs.getBoolean(MDK_READY_KEY, false)) return null
