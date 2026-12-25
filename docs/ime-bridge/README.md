@@ -79,3 +79,4 @@ cd "Monica for Android"
 - `assembleImeBridge` 云端/本地签名构建与最终 APK 证书 pin（Task 9 Fcitx 端）。
 - 设置页在真机上的已安装 IME 可见性/证书解析与配对撤销联动。
 - 全量 `assembleDebug`（含 Rust/JNI 目标 ABI）、lint、IME 回归测试结果以云端 CI 当前状态为准；本地不运行 Gradle。
+- 全部 locale 已补齐 54 条 `ime_bridge_*` 键；`values-b+lzh` 因既有古典中文测试要求与英文源串显式空格数完全一致，暂为英文结构回退，需人工补译。其他 locale 翻译为本次新增，建议发布前人工校对。

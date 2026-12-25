@@ -170,7 +170,8 @@ internal fun SettingsSearchEntry.searchResultIcon(): ImageVector = when (setting
     Setting.SUPPORT_AUTHOR -> Icons.Rounded.VolunteerActivism
     Setting.MONICA_PLUS_TITLE -> Icons.Rounded.AutoAwesome
     Setting.MASTER_PASSWORD_AND_LOCKING,
-    Setting.RESET_MASTER_PASSWORD -> Icons.Rounded.Lock
+    Setting.RESET_MASTER_PASSWORD,
+    Setting.IME_BRIDGE -> Icons.Rounded.Lock
     Setting.SCREENSHOT_PROTECTION -> Icons.Rounded.Security
     Setting.PERMISSION_MANAGEMENT_TITLE -> Icons.Rounded.AdminPanelSettings
     Setting.BIOMETRIC_UNLOCK -> Icons.Rounded.Fingerprint
