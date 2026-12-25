@@ -295,10 +295,25 @@ class MonicaBridgeAuthActivityTest {
 
     @Test
     fun successfulPlatformAuthCallbackKeepsVaultSearchableAfterActivityDestroy() {
-        val controller = launch(issueToken())
+        val token = issueToken()
+        assertEquals(callerUid, app.packageManager.getPackageUid(callerPackage, 0))
+        assertTrue(runtime.allowlist.verifyCaller(callerUid) is BridgeAllowlistDecision.Allowed)
+        val keyguard = app.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        assertFalse("keyguard must be unlocked", keyguard.isKeyguardLocked)
+        assertTrue("device must be secure", keyguard.isDeviceSecure)
+        assertTrue("vault must be protected", runtime.vaultSession.isVaultProtected())
+        assertTrue(
+            sessionStore.validateForLaunch(
+                token,
+                callerPackage,
+                BridgeCryptoUtils.hex(caller.certificateSha256),
+            ) is BridgeAuthTokenLookup.Valid,
+        )
+        val controller = launch(token)
         val activity = controller.get()
-        awaitCondition { contentChildCount(activity) > 0 }
-        assertFalse("有效 token 应渲染授权界面", activity.isFinishing)
+        awaitCondition { contentChildCount(activity) > 0 || activity.isFinishing }
+        assertFalse("valid token launch must not be rejected", activity.isFinishing)
+        assertTrue("valid token must render Compose content", contentChildCount(activity) > 0)
 
         invokeOnConfirmClicked(activity)
         awaitCondition { platformAuthCallback(activity) != null }
@@ -319,7 +334,9 @@ class MonicaBridgeAuthActivityTest {
     fun api30PlusPlatformAuthCancellationShowsErrorUiWithoutPasswordFallback() {
         val controller = launch(issueToken())
         val activity = controller.get()
-        awaitCondition { contentChildCount(activity) > 0 }
+        awaitCondition { contentChildCount(activity) > 0 || activity.isFinishing }
+        assertFalse("valid token launch must not be rejected", activity.isFinishing)
+        assertTrue("valid token must render Compose content", contentChildCount(activity) > 0)
 
         invokeOnConfirmClicked(activity)
         awaitCondition { platformAuthCallback(activity) != null }
