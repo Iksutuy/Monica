@@ -5,7 +5,7 @@
 set -euo pipefail
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
-for attempt in 1 2 3; do
+for attempt in 1 2 3 4 5; do
   set +e
   ./gradlew --console=plain --no-daemon "$@" 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
@@ -17,6 +17,6 @@ for attempt in 1 2 3; do
     exit "$status"
   fi
   echo "Transient dependency resolution failure (attempt $attempt); retrying..." >&2
-  sleep $((attempt * 20))
+  sleep $((attempt * 30))
 done
 exit 1

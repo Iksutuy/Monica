@@ -125,12 +125,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Set up JDK 17 for Kotlin toolchain
+      - name: Set up JDK 17 for Kotlin compilation
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up JDK 21 for Gradle and lint
+      - name: Set up JDK 21 for lint runtime
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -142,13 +142,18 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x gradlew
       # AGP 9.3.1 lint 依赖 Java 21 的 List.removeLast()（JDK 17 下 lint 检测器崩溃），
-      # 而 Kotlin 2.4.21 在 JDK 21 编译现有 autofill 代码触发后端 ICE。该属性让 Kotlin
-      # 编译使用 JDK 17 toolchain，Gradle/lint 仍运行在 JDK 21。
-      - name: Run lintDebug on JDK 21 with Kotlin toolchain 17
+      # 而 Kotlin 2.4.21 在 JDK 21 编译现有 autofill 代码触发后端 ICE。先用 JDK 17
+      # 编译 Kotlin 输出，再用 JDK 21 运行 lint，并排除 Kotlin 编译任务避免重复执行。
+      - name: Compile debug and unit test sources with JDK 17
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+        run: bash ../.github/scripts/run-gradle.sh :app:compileDebugKotlin :app:compileDebugUnitTestKotlin
+      - name: Run lintDebug on JDK 21
         run: |
           bash ../.github/scripts/run-gradle.sh \
-            -PimeBridgeLintJdk21=true \
-            -Porg.gradle.java.installations.paths="$JAVA_HOME_17_X64" \
+            -x :app:kspDebugKotlin \
+            -x :app:compileDebugKotlin \
+            -x :app:compileDebugUnitTestKotlin \
             :app:lintDebug
       - name: Upload lint reports
         if: always()
